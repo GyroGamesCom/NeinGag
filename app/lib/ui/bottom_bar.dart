@@ -17,8 +17,10 @@ class BottomTabItem {
   final String label;
 }
 
-/// iOS-style floating tab bar: a dark, translucent pill that blurs the feed
-/// scrolling underneath it. Tapping a destination fires a selection haptic.
+/// iOS-style floating tab bar: a translucent pill that blurs the feed
+/// scrolling underneath it. It follows the theme — frosted white in light
+/// mode, frosted graphite in dark mode. Tapping a destination fires a
+/// selection haptic.
 class FloatingTabBar extends StatelessWidget {
   const FloatingTabBar({
     super.key,
@@ -52,6 +54,11 @@ class FloatingTabBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final glass = dark ? const Color(0xD91C1C21) : const Color(0xE6FFFFFF);
+    final edge = dark
+        ? Colors.white.withValues(alpha: 0.10)
+        : Colors.black.withValues(alpha: 0.06);
     return SafeArea(
       top: false,
       bottom: false,
@@ -61,7 +68,24 @@ class FloatingTabBar extends StatelessWidget {
           height: _height,
           child: Stack(
             children: [
-              // Frosted dark glass.
+              // Soft drop shadow so the pill lifts off the feed.
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(_radius),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: dark ? 0.45 : 0.10,
+                        ),
+                        blurRadius: 24,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              // Frosted glass.
               Positioned.fill(
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(_radius),
@@ -73,7 +97,7 @@ class FloatingTabBar extends StatelessWidget {
                     ),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: const Color(0xCC1B1B1E),
+                        color: glass,
                         borderRadius: BorderRadius.circular(_radius),
                       ),
                     ),
@@ -86,9 +110,7 @@ class FloatingTabBar extends StatelessWidget {
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(_radius),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.12),
-                      ),
+                      border: Border.all(color: edge),
                     ),
                   ),
                 ),
@@ -137,9 +159,10 @@ class _TabButtonState extends State<_TabButton> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.selected;
+    final scheme = Theme.of(context).colorScheme;
     final color = selected
-        ? Colors.white
-        : Colors.white.withValues(alpha: 0.58);
+        ? scheme.primary
+        : scheme.onSurface.withValues(alpha: 0.55);
     return Semantics(
       button: true,
       selected: selected,
@@ -163,7 +186,7 @@ class _TabButtonState extends State<_TabButton> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               decoration: BoxDecoration(
                 color: selected
-                    ? Colors.white.withValues(alpha: 0.14)
+                    ? scheme.primary.withValues(alpha: 0.12)
                     : Colors.transparent,
                 borderRadius: BorderRadius.circular(20),
               ),

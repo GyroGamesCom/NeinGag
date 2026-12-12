@@ -379,7 +379,7 @@ class _PostCardState extends State<PostCard> {
 
     final theme = Theme.of(context);
     final card = Card(
-      margin: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -387,20 +387,21 @@ class _PostCardState extends State<PostCard> {
           _header(theme),
           if (post.title.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
               child: Text(
                 post.title,
                 style: const TextStyle(
-                  fontSize: 16,
+                  fontSize: 16.5,
                   fontWeight: FontWeight.w700,
-                  height: 1.25,
+                  height: 1.3,
+                  letterSpacing: -0.2,
                 ),
               ),
             ),
           _media(theme),
           if (post.tags.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
               child: TagWrap(tags: post.tags, onTap: _openTag),
             ),
           PostActionRow(
@@ -429,7 +430,7 @@ class _PostCardState extends State<PostCard> {
 
   Widget _header(ThemeData theme) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 4, 0),
+      padding: const EdgeInsets.fromLTRB(14, 12, 4, 0),
       child: Row(
         children: [
           InkWell(
@@ -487,7 +488,7 @@ class _PostCardState extends State<PostCard> {
             ),
           ),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert),
+            icon: Icon(Icons.more_horiz, color: theme.colorScheme.outline),
             onSelected: (value) async {
               switch (value) {
                 case 'save':

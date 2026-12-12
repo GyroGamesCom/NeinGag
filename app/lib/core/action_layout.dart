@@ -9,8 +9,8 @@ const postActionGap = 8.0;
 /// Resolves desired horizontal positions into a non-overlapping row.
 ///
 /// Buttons are ordered by their centres, packed with at least [postActionGap]
-/// between them (or a smaller gap when the row is tight) and then shifted as a
-/// group so the row fits inside [totalWidth].
+/// between them (or a smaller gap when the row is tight) and then pulled back
+/// from the right edge as needed so the row fits inside [totalWidth].
 Map<String, double> resolvePostActionLefts({
   required Map<String, double> widths,
   required Map<String, double> desiredLefts,
@@ -46,16 +46,21 @@ Map<String, double> resolvePostActionLefts({
     cursor = left + width + gap;
   }
 
-  final last = ordered.last;
-  final overflow = lefts[last]! + widths[last]! - totalWidth;
-  if (overflow > 0) {
-    var firstLeft = double.infinity;
+  // Pull buttons back from the right edge only as far as needed, keeping the
+  // gaps, so a button at the far left that cannot move does not leave the
+  // ones on the right hanging off the row.
+  var bound = totalWidth;
+  for (final id in ordered.reversed) {
+    final width = widths[id]!;
+    if (lefts[id]! + width > bound) lefts[id] = bound - width;
+    bound = lefts[id]! - gap;
+  }
+  // If the buttons are wider than the row altogether, keep the first one on
+  // screen and let the overflow fall off the right instead.
+  final firstLeft = lefts[ordered.first]!;
+  if (firstLeft < 0) {
     for (final id in ordered) {
-      if (lefts[id]! < firstLeft) firstLeft = lefts[id]!;
-    }
-    final shift = overflow < firstLeft ? overflow : firstLeft;
-    for (final id in ordered) {
-      lefts[id] = lefts[id]! - shift;
+      lefts[id] = lefts[id]! - firstLeft;
     }
   }
   return lefts;

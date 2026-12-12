@@ -297,11 +297,7 @@ class _RootShellState extends State<RootShell>
         }
       },
       extendBody: true,
-      drawer: AppDrawer(
-        onOpen: _open,
-        onTab: _selectTab,
-        onCreatePost: _openCreatePost,
-      ),
+      drawer: AppDrawer(onOpen: _open, onCreatePost: _openCreatePost),
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         // The app bar is translated off-screen while scrolling, so keep the
         // status bar icons readable even when it no longer covers the inset.

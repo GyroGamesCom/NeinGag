@@ -4,8 +4,9 @@ import 'package:neingag/models/models.dart';
 
 import 'comment_tile.dart';
 
-/// A comment together with its (optionally expanded) replies, drawn behind a
-/// vertical rail that marks the reply hierarchy.
+/// A comment together with its (optionally expanded) replies. A vertical rail
+/// drops from the parent's avatar down along its replies to mark the
+/// hierarchy.
 class CommentThread extends StatelessWidget {
   const CommentThread({
     super.key,
@@ -45,88 +46,95 @@ class CommentThread extends StatelessWidget {
     final highlightKey = comment.id == highlightCommentId
         ? this.highlightKey
         : null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final tile = CommentTile(
+      comment: comment,
+      depth: depth,
+      hideOffensive: hideOffensive,
+      highlightKey: highlightKey,
+      onOpenUser: onOpenUser,
+      onToggleReplies: onToggleReplies,
+      onVote: onVote,
+      onReply: onReply,
+      onLoadReplies: onLoadReplies,
+      onShowActions: onShowActions,
+      onRevealOffensive: onRevealOffensive,
+    );
+    if (!expanded) return tile;
+
+    // The rail hangs from the centre of this comment's avatar and runs down
+    // past all of its replies, so it is clear whose replies they are.
+    final avatarRadius = CommentTile.avatarRadius(depth);
+    final railX = CommentTile.horizontalPadding + avatarRadius - _railWidth / 2;
+    final railTop = CommentTile.verticalPadding + avatarRadius * 2 + 4;
+    return Stack(
       children: [
-        CommentTile(
-          comment: comment,
-          depth: depth,
-          hideOffensive: hideOffensive,
-          highlightKey: highlightKey,
-          onOpenUser: onOpenUser,
-          onToggleReplies: onToggleReplies,
-          onVote: onVote,
-          onReply: onReply,
-          onLoadReplies: onLoadReplies,
-          onShowActions: onShowActions,
-          onRevealOffensive: onRevealOffensive,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [tile, _replies(railX)],
         ),
-        if (expanded) _childrenRail(context),
+        Positioned(
+          left: railX,
+          top: railTop,
+          bottom: 6,
+          width: _railWidth,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.outlineVariant,
+                borderRadius: BorderRadius.circular(_railWidth),
+              ),
+            ),
+          ),
+        ),
+        // Invisible hit target over the rail: a tap anywhere along the line
+        // collapses the whole thread.
+        Positioned(
+          left: railX + _railWidth / 2 - 10,
+          top: railTop,
+          bottom: 0,
+          width: 20,
+          child: Semantics(
+            button: true,
+            label: 'Collapse replies',
+            onTap: () => onToggleReplies(comment),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => onToggleReplies(comment),
+            ),
+          ),
+        ),
       ],
     );
   }
 
-  /// Draws the replies of [comment] indented behind a vertical rail so the
-  /// hierarchy stays readable, with the rail running down next to every reply.
-  /// Tapping the rail collapses the thread, so the parent comment itself does
-  /// not have to be found and tapped.
-  Widget _childrenRail(BuildContext context) {
-    final theme = Theme.of(context);
-    // Stop deepening the indent on very long threads so the replies keep a
-    // usable width; the rail still shows the level.
-    final indent = depth < 4 ? 24.0 : 6.0;
+  static const _railWidth = 2.0;
+
+  /// Left edge of a reply's content, measured from the parent thread's left.
+  /// Very deep threads stop indenting further so replies keep a usable width.
+  double _replyIndent(double railX) => railX + _railWidth + (depth < 4 ? 8 : 2);
+
+  /// The replies of [comment], indented to the right of the rail.
+  Widget _replies(double railX) {
     return Padding(
-      padding: EdgeInsets.only(left: indent),
-      child: Stack(
+      padding: EdgeInsets.only(left: _replyIndent(railX)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.only(left: 10),
-            decoration: BoxDecoration(
-              border: Border(
-                left: BorderSide(
-                  width: 2,
-                  color: theme.colorScheme.outlineVariant,
-                ),
-              ),
+          for (final reply in comment.replies)
+            CommentThread(
+              comment: reply,
+              depth: depth + 1,
+              hideOffensive: hideOffensive,
+              highlightCommentId: highlightCommentId,
+              highlightKey: highlightKey,
+              onOpenUser: onOpenUser,
+              onToggleReplies: onToggleReplies,
+              onVote: onVote,
+              onReply: onReply,
+              onLoadReplies: onLoadReplies,
+              onShowActions: onShowActions,
+              onRevealOffensive: onRevealOffensive,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final reply in comment.replies)
-                  CommentThread(
-                    comment: reply,
-                    depth: depth + 1,
-                    hideOffensive: hideOffensive,
-                    highlightCommentId: highlightCommentId,
-                    highlightKey: highlightKey,
-                    onOpenUser: onOpenUser,
-                    onToggleReplies: onToggleReplies,
-                    onVote: onVote,
-                    onReply: onReply,
-                    onLoadReplies: onLoadReplies,
-                    onShowActions: onShowActions,
-                    onRevealOffensive: onRevealOffensive,
-                  ),
-              ],
-            ),
-          ),
-          // Invisible hit target over the rail: a tap anywhere along the line
-          // collapses the whole thread.
-          Positioned(
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: 16,
-            child: Semantics(
-              button: true,
-              label: 'Collapse replies',
-              onTap: () => onToggleReplies(comment),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => onToggleReplies(comment),
-              ),
-            ),
-          ),
         ],
       ),
     );

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import 'state/app_state.dart';
 import 'ui/shell.dart';
+import 'ui/theme/app_theme.dart';
 
 class NeinGagApp extends StatelessWidget {
   const NeinGagApp({super.key});
@@ -18,18 +19,8 @@ class NeinGagApp extends StatelessWidget {
       title: 'NeinGag',
       debugShowCheckedModeBanner: false,
       themeMode: app.settings.themeMode,
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.light,
-        colorSchemeSeed: const Color(0xFFD32F2F),
-        scaffoldBackgroundColor: Colors.white,
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        colorSchemeSeed: const Color(0xFFD32F2F),
-        scaffoldBackgroundColor: const Color(0xFF121212),
-      ),
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
       builder: (context, child) {
         // The builder context sits below MaterialApp's theme, so this is the
         // resolved brightness for the light/dark/automatic theme mode.

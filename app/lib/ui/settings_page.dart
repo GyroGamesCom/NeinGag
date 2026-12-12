@@ -11,7 +11,21 @@ import 'blocked_users_page.dart';
 import 'cat_logo.dart';
 import 'login_page.dart';
 import 'post_actions_page.dart';
+import 'profile/profile_page.dart';
 import 'push_notifications_page.dart';
+import 'settings/settings_widgets.dart';
+import 'widgets.dart';
+
+// Icon tile colours, one per area, so sections are easy to scan.
+const _cAppearance = Color(0xFF5E5CE6);
+const _cDim = Color(0xFF3A3A8C);
+const _cMedia = Color(0xFFFF375F);
+const _cFeed = Color(0xFFFF9F0A);
+const _cComments = Color(0xFF30B0C7);
+const _cNotify = Color(0xFFFF453A);
+const _cSafety = Color(0xFF34C759);
+const _cBlock = Color(0xFF8E8E93);
+const _cStorage = Color(0xFF0A84FF);
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -25,7 +39,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     // Pull the account's Safe browsing / Hide offensive comments values when
-    // the profile settings open; the cached values show immediately.
+    // the settings open; the cached values show immediately.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.read<AppState>().refreshCloudContentSettings();
@@ -33,14 +47,13 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _updateContentSetting(
-    BuildContext context,
     Future<void> Function() update,
     String label,
   ) async {
     try {
       await update();
     } catch (e) {
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
@@ -50,352 +63,337 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  void _push(Widget page) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+
+  void _toast(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _clearSeen(AppState app) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Clear seen history?'),
+        content: const Text(
+          'Posts you already scrolled past will show up in your feeds again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Clear'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await app.clearSeen();
+      if (mounted) _toast('Seen history cleared');
+    }
+  }
+
+  String _count(int n, String none) => n == 0 ? none : '$n';
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
+    final s = app.settings;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
-      body: ListView(
-        children: [
-          const _Header('Appearance'),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: SegmentedButton<ThemeMode>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(
-                  value: ThemeMode.light,
-                  icon: Icon(Icons.light_mode_outlined),
-                  label: Text('Light'),
+      body: CustomScrollView(
+        slivers: [
+          const SliverAppBar.large(title: Text('Settings')),
+          SliverList.list(
+            children: [
+              _AccountHeader(
+                app: app,
+                onTap: () => _push(
+                  app.isLoggedIn ? const ProfilePage() : const LoginPage(),
                 ),
-                ButtonSegment(
-                  value: ThemeMode.dark,
-                  icon: Icon(Icons.dark_mode_outlined),
-                  label: Text('Dark'),
-                ),
-                ButtonSegment(
-                  value: ThemeMode.system,
-                  icon: Icon(Icons.brightness_auto_outlined),
-                  label: Text('Auto'),
-                ),
-              ],
-              selected: {app.settings.themeMode},
-              onSelectionChanged: (selection) =>
-                  app.setThemeMode(selection.first),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(
-              'Auto follows your phone’s light/dark appearance.',
-              style: TextStyle(fontSize: 12),
-            ),
-          ),
-          const AppIconPicker(
-            header: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [Divider(), _Header('App icon')],
-            ),
-          ),
-          const Divider(),
-          const _Header('Dim screen'),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: SegmentedButton<DimScreenMode>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(
-                  value: DimScreenMode.off,
-                  icon: Icon(Icons.bedtime_outlined),
-                  label: Text('Off'),
-                ),
-                ButtonSegment(
-                  value: DimScreenMode.on,
-                  icon: Icon(Icons.bedtime),
-                  label: Text('On'),
-                ),
-                ButtonSegment(
-                  value: DimScreenMode.automatic,
-                  icon: Icon(Icons.brightness_auto_outlined),
-                  label: Text('Auto'),
-                ),
-              ],
-              selected: {app.settings.dimScreenMode},
-              onSelectionChanged: (selection) =>
-                  app.setDimScreenMode(selection.first),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(
-              'Dims the whole app with a dark overlay to ease eye strain. Auto dims whenever dark mode is active, including the automatic theme. The moon button in the top bar toggles it while dark mode is on.',
-              style: TextStyle(fontSize: 12),
-            ),
-          ),
-          const Divider(),
-          const _Header('Media'),
-          SwitchListTile(
-            title: const Text('Autoplay videos'),
-            subtitle: const Text(
-              'Videos start as they scroll into view. The first video after opening the app needs one tap.',
-            ),
-            value: app.settings.autoplayVideos,
-            onChanged: app.setAutoplayVideos,
-          ),
-          SwitchListTile(
-            title: const Text('Keep playing while reading comments'),
-            subtitle: const Text(
-              'Video keeps running when you scroll or tap the comments below it. In the comments-only view it pauses until the video is visible again.',
-            ),
-            value: app.settings.keepVideoPlaying,
-            onChanged: app.setKeepVideoPlaying,
-          ),
-          SwitchListTile(
-            title: const Text('Double-tap photos for fullscreen'),
-            subtitle: const Text(
-              'Double-tap a photo to open it zoomed in; double-tap again to return to the feed.',
-            ),
-            value: app.settings.doubleTapFullscreen,
-            onChanged: app.setDoubleTapFullscreen,
-          ),
-          SwitchListTile(
-            title: const Text('Show overlay in fullscreen media'),
-            subtitle: const Text(
-              'Shows the back arrow and post title over fullscreen photos, videos and GIFs.',
-            ),
-            value: app.settings.fullscreenOverlay,
-            onChanged: app.setFullscreenOverlay,
-          ),
-          SwitchListTile(
-            title: const Text('Swipe left for the next post'),
-            subtitle: const Text(
-              'In fullscreen photos, videos and GIFs, swipe left to open the next post.',
-            ),
-            value: app.settings.swipeNextPost,
-            onChanged: app.setSwipeNextPost,
-          ),
-          const Divider(),
-          const _Header('Comments'),
-          SwitchListTile(
-            title: const Text('Follow thread on reply'),
-            subtitle: const Text(
-              'When you post a comment or reply, follow that thread and get notified about new replies. Turn off to stop auto-following.',
-            ),
-            value: app.settings.followThreadOnReply,
-            onChanged: app.setFollowThreadOnReply,
-          ),
-          const Divider(),
-          const _Header('Notifications'),
-          ListTile(
-            leading: const Icon(Icons.notifications_active_outlined),
-            title: const Text('Push notifications'),
-            subtitle: Text(
-              app.settings.notificationsOffAll
-                  ? 'All push notifications are off'
-                  : 'Choose which notifications and reminders you receive',
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const PushNotificationsPage()),
-            ),
-          ),
-          const Divider(),
-          const _Header('Feed'),
-          SwitchListTile(
-            title: const Text('Pull down to refresh'),
-            subtitle: const Text(
-              'Drag down at the top of a feed to load fresh posts.',
-            ),
-            value: app.settings.pullToRefresh,
-            onChanged: app.setPullToRefresh,
-          ),
-          SwitchListTile(
-            title: const Text('Hide menu while scrolling'),
-            subtitle: const Text(
-              'The floating top bar and the bottom menu slide away together when you scroll down and come back after the feed moves up about 30% of the screen (or reaches the top). The feed itself does not move.',
-            ),
-            value: app.settings.autoHideTabBar,
-            onChanged: app.setAutoHideTabBar,
-          ),
-          ListTile(
-            leading: const Icon(Icons.tune),
-            title: const Text('Post buttons'),
-            subtitle: const Text(
-              'Move upvote, downvote, comments, bookmark and browser buttons',
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (_) => const PostActionsPage())),
-          ),
-          SwitchListTile(
-            title: const Text('Show seen posts'),
-            subtitle: const Text(
-              'When off, posts you already scrolled past are hidden on refresh',
-            ),
-            value: app.settings.showSeen,
-            onChanged: app.setShowSeen,
-          ),
-          ListTile(
-            leading: const Icon(Icons.photo_library_outlined),
-            title: const Text('Clear image cache'),
-            subtitle: const Text(
-              'Frees cached thumbnails. Images download again when needed.',
-            ),
-            onTap: () async {
-              await app.clearImageCache();
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Image cache cleared')),
-                );
-              }
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.delete_sweep_outlined),
-            title: const Text('Clear seen history'),
-            subtitle: const Text(
-              'Your feed will show previously seen posts again',
-            ),
-            onTap: () async {
-              final confirmed = await showDialog<bool>(
-                context: context,
-                builder: (context) => AlertDialog(
-                  title: const Text('Clear seen history?'),
-                  content: const Text(
-                    'This only removes the local seen-post cache.',
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: const Text('Cancel'),
+              ),
+
+              // Appearance.
+              SettingsSection(
+                title: 'Appearance',
+                footer:
+                    'Dim screen adds a dark overlay for night reading. Auto '
+                    'dims while dark mode is on; the moon in the top bar '
+                    'toggles it.',
+                children: [
+                  SettingsSegments<ThemeMode>(
+                    label: const SettingsLabel(
+                      icon: Icons.palette_outlined,
+                      color: _cAppearance,
+                      title: 'Theme',
                     ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: const Text('Clear'),
+                    selected: s.themeMode,
+                    onChanged: app.setThemeMode,
+                    choices: const [
+                      SettingsChoice(
+                        ThemeMode.light,
+                        'Light',
+                        Icons.light_mode_outlined,
+                      ),
+                      SettingsChoice(
+                        ThemeMode.dark,
+                        'Dark',
+                        Icons.dark_mode_outlined,
+                      ),
+                      SettingsChoice(
+                        ThemeMode.system,
+                        'Auto',
+                        Icons.brightness_auto_outlined,
+                      ),
+                    ],
+                  ),
+                  SettingsSegments<DimScreenMode>(
+                    label: const SettingsLabel(
+                      icon: Icons.bedtime_rounded,
+                      color: _cDim,
+                      title: 'Dim screen',
+                    ),
+                    selected: s.dimScreenMode,
+                    onChanged: app.setDimScreenMode,
+                    choices: const [
+                      SettingsChoice(
+                        DimScreenMode.off,
+                        'Off',
+                        Icons.bedtime_off_outlined,
+                      ),
+                      SettingsChoice(
+                        DimScreenMode.on,
+                        'On',
+                        Icons.bedtime_outlined,
+                      ),
+                      SettingsChoice(
+                        DimScreenMode.automatic,
+                        'Auto',
+                        Icons.brightness_auto_outlined,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              AppIconPicker(
+                frame: (picker) => SettingsSection(
+                  title: 'App icon',
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: picker,
                     ),
                   ],
                 ),
-              );
-              if (confirmed == true) {
-                await app.clearSeen();
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Seen history cleared')),
-                  );
-                }
-              }
-            },
-          ),
-          const Divider(),
-          const _Header('Contents you see'),
-          SwitchListTile(
-            title: const Text('Safe browsing mode'),
-            subtitle: const Text(
-              'Hides sensitive (NSFW) posts from feeds. Synced with your 9GAG profile when signed in.',
-            ),
-            value: app.settings.safeBrowsing,
-            onChanged: (value) => _updateContentSetting(
-              context,
-              () => app.setSafeBrowsing(value),
-              'Safe browsing mode',
-            ),
-          ),
-          SwitchListTile(
-            title: const Text('Hide offensive comments'),
-            subtitle: const Text(
-              'Masks comments 9GAG flags as offensive until you tap to show them. Synced with your 9GAG profile when signed in.',
-            ),
-            value: app.settings.hideOffensiveComments,
-            onChanged: (value) => _updateContentSetting(
-              context,
-              () => app.setHideOffensiveComments(value),
-              'Hide offensive comments',
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.title),
-            title: const Text('Blocked titles'),
-            subtitle: Text(
-              app.settings.blockedTitles.isEmpty
-                  ? 'No blocked titles'
-                  : '${app.settings.blockedTitles.length} hidden from post titles',
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const BlockedTitlesPage()),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.interests_outlined),
-            title: const Text('Blocked interests'),
-            subtitle: Text(
-              app.settings.blockedInterests.isEmpty
-                  ? 'No blocked interests'
-                  : '${app.settings.blockedInterests.length} hidden from feeds',
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const BlockedInterestsPage()),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.block),
-            title: const Text('Blocked tags'),
-            subtitle: Text(
-              app.settings.blockedTags.isEmpty
-                  ? 'No blocked tags'
-                  : '${app.settings.blockedTags.length} hidden from feeds',
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (_) => const BlockedTagsPage())),
-          ),
-          ListTile(
-            leading: const Icon(Icons.person_off_outlined),
-            title: const Text('Blocked users'),
-            subtitle: Text(
-              app.isLoggedIn
-                  ? 'People whose posts are hidden from your feeds'
-                  : 'Log in to manage blocked users',
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (_) => const BlockedUsersPage())),
-          ),
-          const Divider(),
-          const _Header('Account'),
-          ListTile(
-            leading: Icon(app.isLoggedIn ? Icons.person : Icons.login),
-            title: Text(
-              app.isLoggedIn
-                  ? 'Signed in as ${app.user!.handle}'
-                  : 'Browsing as guest',
-            ),
-            trailing: TextButton(
-              onPressed: () async {
-                if (app.isLoggedIn) {
-                  await app.logout();
-                } else {
-                  Navigator.of(
-                    context,
-                  ).push(MaterialPageRoute(builder: (_) => const LoginPage()));
-                }
-              },
-              child: Text(app.isLoggedIn ? 'Log out' : 'Log in'),
-            ),
-          ),
-          const Divider(),
-          const _Header('About'),
-          const ListTile(
-            leading: SizedBox(
-              width: 32,
-              child: Center(child: CatLogo(size: 26)),
-            ),
-            title: Text('NeinGag'),
-            subtitle: Text('A minimal, ad-free feed client.'),
+              ),
+
+              // Feed.
+              SettingsSection(
+                title: 'Feed',
+                children: [
+                  SettingsSwitch(
+                    icon: Icons.refresh_rounded,
+                    color: _cFeed,
+                    title: 'Pull to refresh',
+                    value: s.pullToRefresh,
+                    onChanged: app.setPullToRefresh,
+                  ),
+                  SettingsSwitch(
+                    icon: Icons.unfold_less_rounded,
+                    color: _cFeed,
+                    title: 'Hide bars while scrolling',
+                    value: s.autoHideTabBar,
+                    onChanged: app.setAutoHideTabBar,
+                  ),
+                  SettingsSwitch(
+                    icon: Icons.done_all_rounded,
+                    color: _cFeed,
+                    title: 'Show seen posts',
+                    value: s.showSeen,
+                    onChanged: app.setShowSeen,
+                  ),
+                  SettingsLink(
+                    icon: Icons.tune_rounded,
+                    color: _cFeed,
+                    title: 'Post buttons',
+                    onTap: () => _push(const PostActionsPage()),
+                  ),
+                ],
+              ),
+
+              // Media.
+              SettingsSection(
+                title: 'Media',
+                children: [
+                  SettingsSwitch(
+                    icon: Icons.play_arrow_rounded,
+                    color: _cMedia,
+                    title: 'Autoplay videos',
+                    value: s.autoplayVideos,
+                    onChanged: app.setAutoplayVideos,
+                  ),
+                  SettingsSwitch(
+                    icon: Icons.slideshow_rounded,
+                    color: _cMedia,
+                    title: 'Keep playing in comments',
+                    value: s.keepVideoPlaying,
+                    onChanged: app.setKeepVideoPlaying,
+                  ),
+                  SettingsSwitch(
+                    icon: Icons.zoom_out_map_rounded,
+                    color: _cMedia,
+                    title: 'Double-tap for fullscreen',
+                    value: s.doubleTapFullscreen,
+                    onChanged: app.setDoubleTapFullscreen,
+                  ),
+                  SettingsSwitch(
+                    icon: Icons.layers_outlined,
+                    color: _cMedia,
+                    title: 'Fullscreen overlay',
+                    subtitle: 'Back button and title over media',
+                    value: s.fullscreenOverlay,
+                    onChanged: app.setFullscreenOverlay,
+                  ),
+                  SettingsSwitch(
+                    icon: Icons.swipe_left_rounded,
+                    color: _cMedia,
+                    title: 'Swipe for next post',
+                    subtitle: 'Swipe left in fullscreen',
+                    value: s.swipeNextPost,
+                    onChanged: app.setSwipeNextPost,
+                  ),
+                ],
+              ),
+
+              // Comments & notifications.
+              SettingsSection(
+                title: 'Comments & notifications',
+                children: [
+                  SettingsSwitch(
+                    icon: Icons.forum_outlined,
+                    color: _cComments,
+                    title: 'Follow thread on reply',
+                    subtitle: 'Get notified about new replies',
+                    value: s.followThreadOnReply,
+                    onChanged: app.setFollowThreadOnReply,
+                  ),
+                  SettingsLink(
+                    icon: Icons.notifications_rounded,
+                    color: _cNotify,
+                    title: 'Push notifications',
+                    value: s.notificationsOffAll ? 'Off' : null,
+                    onTap: () => _push(const PushNotificationsPage()),
+                  ),
+                ],
+              ),
+
+              // Content.
+              SettingsSection(
+                title: 'Content',
+                footer:
+                    'Safe browsing and offensive comments sync with your '
+                    '9GAG account when signed in.',
+                children: [
+                  SettingsSwitch(
+                    icon: Icons.shield_outlined,
+                    color: _cSafety,
+                    title: 'Safe browsing',
+                    subtitle: 'Hide NSFW posts',
+                    value: s.safeBrowsing,
+                    onChanged: (v) => _updateContentSetting(
+                      () => app.setSafeBrowsing(v),
+                      'Safe browsing mode',
+                    ),
+                  ),
+                  SettingsSwitch(
+                    icon: Icons.visibility_off_outlined,
+                    color: _cSafety,
+                    title: 'Hide offensive comments',
+                    value: s.hideOffensiveComments,
+                    onChanged: (v) => _updateContentSetting(
+                      () => app.setHideOffensiveComments(v),
+                      'Hide offensive comments',
+                    ),
+                  ),
+                  SettingsLink(
+                    icon: Icons.title_rounded,
+                    color: _cBlock,
+                    title: 'Blocked titles',
+                    value: _count(s.blockedTitles.length, 'None'),
+                    onTap: () => _push(const BlockedTitlesPage()),
+                  ),
+                  SettingsLink(
+                    icon: Icons.interests_outlined,
+                    color: _cBlock,
+                    title: 'Blocked interests',
+                    value: _count(s.blockedInterests.length, 'None'),
+                    onTap: () => _push(const BlockedInterestsPage()),
+                  ),
+                  SettingsLink(
+                    icon: Icons.tag_rounded,
+                    color: _cBlock,
+                    title: 'Blocked tags',
+                    value: _count(s.blockedTags.length, 'None'),
+                    onTap: () => _push(const BlockedTagsPage()),
+                  ),
+                  SettingsLink(
+                    icon: Icons.person_off_outlined,
+                    color: _cBlock,
+                    title: 'Blocked users',
+                    value: app.isLoggedIn ? null : 'Log in',
+                    onTap: () => _push(const BlockedUsersPage()),
+                  ),
+                ],
+              ),
+
+              // Storage.
+              SettingsSection(
+                title: 'Storage',
+                children: [
+                  SettingsLink(
+                    icon: Icons.photo_library_outlined,
+                    color: _cStorage,
+                    title: 'Clear image cache',
+                    showChevron: false,
+                    onTap: () async {
+                      await app.clearImageCache();
+                      if (mounted) _toast('Image cache cleared');
+                    },
+                  ),
+                  SettingsLink(
+                    icon: Icons.history_toggle_off_rounded,
+                    color: _cStorage,
+                    title: 'Clear seen history',
+                    showChevron: false,
+                    destructive: true,
+                    onTap: () => _clearSeen(app),
+                  ),
+                ],
+              ),
+
+              if (app.isLoggedIn)
+                SettingsSection(
+                  children: [
+                    SettingsLink(
+                      icon: Icons.logout_rounded,
+                      color: dark
+                          ? const Color(0xFF48484A)
+                          : const Color(0xFFAEAEB2),
+                      title: 'Log out',
+                      showChevron: false,
+                      destructive: true,
+                      onTap: app.logout,
+                    ),
+                  ],
+                ),
+
+              const _AboutFooter(),
+            ],
           ),
         ],
       ),
@@ -403,19 +401,97 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 }
 
-class _Header extends StatelessWidget {
-  const _Header(this.text);
+class _AccountHeader extends StatelessWidget {
+  const _AccountHeader({required this.app, required this.onTap});
 
-  final String text;
+  final AppState app;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final loggedIn = app.isLoggedIn;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-      child: Text(
-        text,
-        style: Theme.of(context).textTheme.labelLarge
-            ?.copyWith(color: Theme.of(context).colorScheme.primary),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 26),
+      child: Material(
+        color: scheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: scheme.outlineVariant, width: 0.8),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                AppAvatar(user: app.user, radius: 26),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        loggedIn ? app.user!.handle : 'Guest',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        loggedIn
+                            ? 'Profile, posts and comments'
+                            : 'Log in to vote and comment',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (loggedIn)
+                  Icon(Icons.chevron_right_rounded, color: scheme.outline)
+                else
+                  FilledButton(onPressed: onTap, child: const Text('Log in')),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AboutFooter extends StatelessWidget {
+  const _AboutFooter();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        8,
+        16,
+        32 + MediaQuery.paddingOf(context).bottom,
+      ),
+      child: Column(
+        children: [
+          const CatLogo(size: 30),
+          const SizedBox(height: 8),
+          const Text(
+            'NeinGag',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'A minimal, ad-free feed client.',
+            style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+          ),
+        ],
       ),
     );
   }

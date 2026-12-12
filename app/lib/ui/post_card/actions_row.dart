@@ -6,6 +6,7 @@ import '../../core/action_layout.dart';
 import '../../core/settings.dart';
 import '../../models/models.dart';
 import '../../state/app_state.dart';
+import '../vote_button.dart';
 import '../widgets.dart';
 
 /// The settings-driven row of vote, comment, save and browser actions shown at
@@ -44,9 +45,9 @@ class PostActionRow extends StatelessWidget {
     final theme = Theme.of(context);
     return Padding(
       key: ValueKey(version),
-      padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+      padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
       child: SizedBox(
-        height: 64,
+        height: 56,
         width: double.infinity,
         child: CustomMultiChildLayout(
           delegate: PostActionRowLayout(
@@ -65,26 +66,26 @@ class PostActionRow extends StatelessWidget {
   }
 
   Widget _actionFor(String id, ThemeData theme) {
-    final up = post.voteState == 1;
-    final down = post.voteState == -1;
+    final scheme = theme.colorScheme;
     switch (id) {
       case 'up':
-        return _action(
-          icon: up ? Icons.arrow_upward : Icons.arrow_upward_outlined,
+        return VoteButton(
+          kind: VoteKind.up,
+          active: post.voteState == 1,
           label: CountText.short(post.upVotes),
-          color: up ? theme.colorScheme.primary : null,
           onTap: () => onVote(1),
         );
       case 'down':
-        return _action(
-          icon: down ? Icons.arrow_downward : Icons.arrow_downward_outlined,
+        return VoteButton(
+          kind: VoteKind.down,
+          active: post.voteState == -1,
           label: CountText.short(post.downVotes),
-          color: down ? Colors.blue : null,
           onTap: () => onVote(-1),
         );
       case 'comments':
-        return _action(
-          icon: Icons.mode_comment_outlined,
+        return _pill(
+          scheme: scheme,
+          icon: Icons.chat_bubble_outline_rounded,
           label: CountText.short(post.commentsCount),
           onTap: onOpenComments,
         );
@@ -92,7 +93,16 @@ class PostActionRow extends StatelessWidget {
         return IconButton(
           onPressed: onToggleSave,
           visualDensity: VisualDensity.compact,
-          icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border),
+          color: saved ? scheme.primary : scheme.onSurfaceVariant,
+          icon: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            transitionBuilder: (child, anim) =>
+                ScaleTransition(scale: anim, child: child),
+            child: Icon(
+              saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+              key: ValueKey(saved),
+            ),
+          ),
           tooltip: saved ? 'Remove saved' : 'Save',
         );
       case 'browser':
@@ -102,7 +112,8 @@ class PostActionRow extends StatelessWidget {
             mode: LaunchMode.externalApplication,
           ),
           visualDensity: VisualDensity.compact,
-          icon: const Icon(Icons.open_in_new),
+          color: scheme.onSurfaceVariant,
+          icon: const Icon(Icons.ios_share_rounded),
           tooltip: 'Open in browser',
         );
       default:
@@ -110,24 +121,35 @@ class PostActionRow extends StatelessWidget {
     }
   }
 
-  Widget _action({
+  Widget _pill({
+    required ColorScheme scheme,
     required IconData icon,
     required String label,
-    Color? color,
     VoidCallback? onTap,
   }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 20, color: color),
-            const SizedBox(width: 4),
-            Text(label, style: TextStyle(fontSize: 12, color: color)),
-          ],
+    return Material(
+      color: scheme.surfaceContainer,
+      shape: const StadiumBorder(),
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const StadiumBorder(),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 18, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

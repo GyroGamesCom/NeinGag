@@ -5,6 +5,7 @@ import 'package:neingag/state/app_state.dart';
 import 'package:provider/provider.dart';
 
 import '../comment_media_page.dart';
+import '../vote_button.dart';
 import '../widgets.dart';
 import 'offensive_comment_tile.dart';
 
@@ -40,6 +41,12 @@ class CommentTile extends StatelessWidget {
   final ValueChanged<Comment> onShowActions;
   final ValueChanged<Comment> onRevealOffensive;
 
+  /// Layout metrics shared with [CommentThread], which lines its reply rail
+  /// up with the centre of the avatar.
+  static const horizontalPadding = 12.0;
+  static const verticalPadding = 6.0;
+  static double avatarRadius(int depth) => depth == 0 ? 15 : 12;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -70,14 +77,17 @@ class CommentTile extends StatelessWidget {
         : '';
     return Padding(
       key: highlightKey,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.symmetric(
+        horizontal: horizontalPadding,
+        vertical: verticalPadding,
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           InkWell(
             onTap: () => onOpenUser(comment.user),
             customBorder: const CircleBorder(),
-            child: AppAvatar(user: comment.user, radius: depth == 0 ? 15 : 12),
+            child: AppAvatar(user: comment.user, radius: avatarRadius(depth)),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -166,72 +176,28 @@ class CommentTile extends StatelessWidget {
                   Wrap(
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Tooltip(
-                        message: comment.voteState == 1
-                            ? 'Remove upvote'
-                            : 'Upvote',
-                        child: TextButton.icon(
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                            minimumSize: const Size(0, 26),
-                          ),
-                          onPressed: () => onVote(comment, 1),
-                          icon: Icon(
-                            comment.voteState == 1
-                                ? Icons.thumb_up_alt
-                                : Icons.thumb_up_alt_outlined,
-                            size: 13,
-                            color: comment.voteState == 1
-                                ? theme.colorScheme.primary
-                                : theme.colorScheme.outline,
-                          ),
-                          label: Text(
-                            comment.likeCount > 0
-                                ? CountText.short(comment.likeCount)
-                                : '',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: comment.voteState == 1
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.outline,
-                            ),
-                          ),
-                        ),
+                      VoteButton(
+                        kind: VoteKind.up,
+                        compact: true,
+                        thumbs: true,
+                        active: comment.voteState == 1,
+                        label: comment.likeCount > 0
+                            ? CountText.short(comment.likeCount)
+                            : '',
+                        onTap: () => onVote(comment, 1),
                       ),
-                      Tooltip(
-                        message: comment.voteState == -1
-                            ? 'Remove downvote'
-                            : 'Downvote',
-                        child: TextButton.icon(
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                            minimumSize: const Size(0, 26),
-                          ),
-                          onPressed: () => onVote(comment, -1),
-                          icon: Icon(
-                            comment.voteState == -1
-                                ? Icons.thumb_down_alt
-                                : Icons.thumb_down_alt_outlined,
-                            size: 13,
-                            color: comment.voteState == -1
-                                ? Colors.blue
-                                : theme.colorScheme.outline,
-                          ),
-                          label: Text(
-                            comment.dislikeCount > 0
-                                ? CountText.short(comment.dislikeCount)
-                                : '',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: comment.voteState == -1
-                                  ? Colors.blue
-                                  : theme.colorScheme.outline,
-                            ),
-                          ),
-                        ),
+                      const SizedBox(width: 2),
+                      VoteButton(
+                        kind: VoteKind.down,
+                        compact: true,
+                        thumbs: true,
+                        active: comment.voteState == -1,
+                        label: comment.dislikeCount > 0
+                            ? CountText.short(comment.dislikeCount)
+                            : '',
+                        onTap: () => onVote(comment, -1),
                       ),
+                      const SizedBox(width: 4),
                       TextButton(
                         style: TextButton.styleFrom(
                           visualDensity: VisualDensity.compact,

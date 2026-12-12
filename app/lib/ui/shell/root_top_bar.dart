@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
 import '../../state/app_state.dart';
@@ -6,8 +8,8 @@ import '../widgets.dart';
 
 /// The root app bar. It floats above the feed and only slides up when the
 /// tab bar hides; the feed never re-lays out, so scrolling does not make the
-/// content jump. The drawer menu button still works because the app bar lives
-/// inside the [Scaffold] it belongs to.
+/// content jump. The cat logo doubles as the menu button and opens the drawer
+/// of the enclosing [Scaffold].
 class RootTopBar extends StatelessWidget {
   const RootTopBar({
     super.key,
@@ -61,46 +63,79 @@ class RootTopBar extends StatelessWidget {
             final darkThemeActive =
                 Theme.of(context).brightness == Brightness.dark;
             final dimActive = app.settings.dimScreenActive(darkThemeActive);
-            return AppBar(
-              title: const CatLogo(size: 30),
-              actions: [
-                if (darkThemeActive || dimActive)
-                  IconButton(
-                    tooltip: dimActive ? 'Turn dim screen off' : 'Dim screen',
-                    icon: Icon(
-                      dimActive ? Icons.bedtime : Icons.bedtime_outlined,
+            final scheme = Theme.of(context).colorScheme;
+            return ClipRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                child: AppBar(
+                  automaticallyImplyLeading: false,
+                  backgroundColor: Theme.of(context).scaffoldBackgroundColor
+                      .withValues(alpha: 0.82),
+                  titleSpacing: 8,
+                  shape: Border(
+                    bottom: BorderSide(
+                      color: scheme.outlineVariant.withValues(alpha: 0.6),
+                      width: 0.5,
                     ),
-                    onPressed: onToggleDimScreen,
                   ),
-                IconButton(
-                  tooltip: app.settings.autoplayVideos
-                      ? 'Turn autoplay off'
-                      : 'Turn autoplay on',
-                  icon: Icon(
-                    app.settings.autoplayVideos
-                        ? Icons.play_circle_fill
-                        : Icons.play_circle_outline,
+                  // The logo is the menu button: tapping it opens the drawer.
+                  title: Tooltip(
+                    message: 'Menu',
+                    child: Semantics(
+                      button: true,
+                      label: 'Open menu',
+                      child: InkResponse(
+                        onTap: () => Scaffold.of(context).openDrawer(),
+                        radius: 26,
+                        child: const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: CatLogo(size: 30),
+                        ),
+                      ),
+                    ),
                   ),
-                  onPressed: onToggleAutoplay,
+                  actions: [
+                    if (darkThemeActive || dimActive)
+                      IconButton(
+                        tooltip: dimActive
+                            ? 'Turn dim screen off'
+                            : 'Dim screen',
+                        icon: Icon(
+                          dimActive ? Icons.bedtime : Icons.bedtime_outlined,
+                        ),
+                        onPressed: onToggleDimScreen,
+                      ),
+                    IconButton(
+                      tooltip: app.settings.autoplayVideos
+                          ? 'Turn autoplay off'
+                          : 'Turn autoplay on',
+                      icon: Icon(
+                        app.settings.autoplayVideos
+                            ? Icons.play_circle_fill
+                            : Icons.play_circle_outline,
+                      ),
+                      onPressed: onToggleAutoplay,
+                    ),
+                    IconButton(
+                      tooltip: 'Search',
+                      icon: const Icon(Icons.search),
+                      onPressed: onSearch,
+                    ),
+                    IconButton(
+                      tooltip: 'Notifications',
+                      icon: const Icon(Icons.notifications_none),
+                      onPressed: onNotifications,
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: GestureDetector(
+                        onTap: onProfile,
+                        child: AppAvatar(user: app.user, radius: 16),
+                      ),
+                    ),
+                  ],
                 ),
-                IconButton(
-                  tooltip: 'Search',
-                  icon: const Icon(Icons.search),
-                  onPressed: onSearch,
-                ),
-                IconButton(
-                  tooltip: 'Notifications',
-                  icon: const Icon(Icons.notifications_none),
-                  onPressed: onNotifications,
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: GestureDetector(
-                    onTap: onProfile,
-                    child: AppAvatar(user: app.user, radius: 16),
-                  ),
-                ),
-              ],
+              ),
             );
           },
         ),

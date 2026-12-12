@@ -7,10 +7,11 @@ import '../core/log.dart';
 /// Settings section that lets the user choose the home-screen icon. Hides
 /// itself on platforms that can't change the icon.
 class AppIconPicker extends StatefulWidget {
-  const AppIconPicker({super.key, this.header});
+  const AppIconPicker({super.key, this.frame});
 
-  /// Shown above the picker when the platform supports switching icons.
-  final Widget? header;
+  /// Wraps the picker (for example in a settings section) when the platform
+  /// supports switching icons. Nothing is shown at all when it does not.
+  final Widget Function(Widget picker)? frame;
 
   @override
   State<AppIconPicker> createState() => _AppIconPickerState();
@@ -82,10 +83,9 @@ class _AppIconPickerState extends State<AppIconPicker> {
   Widget build(BuildContext context) {
     if (!_supported || _selected == null) return const SizedBox.shrink();
     final selected = _selected!;
-    return Column(
+    final picker = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ?widget.header,
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
@@ -104,11 +104,15 @@ class _AppIconPickerState extends State<AppIconPicker> {
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           child: Text(
             selected.description,
-            style: const TextStyle(fontSize: 12),
+            style: TextStyle(
+              fontSize: 12.5,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
       ],
     );
+    return widget.frame?.call(picker) ?? picker;
   }
 }
 

@@ -1,6 +1,6 @@
 # Downloadable builds
 
-Prebuilt binaries of NeinGag **1.0.0 (build 1)** for local installation — no
+Prebuilt binaries of NeinGag **1.1.0 (build 2)** for local installation — no
 store account needed for Android, a sideloading tool for iOS.
 
 > These artifacts are built from this repository's `app/` sources. Android is
@@ -11,10 +11,10 @@ store account needed for Android, a sideloading tool for iOS.
 
 | File | Platform | Size | Notes |
 | --- | --- | --- | --- |
-| [`android/NeinGag-1.0.0-universal.apk`](android/NeinGag-1.0.0-universal.apk) | Android | 37 MB | Works on all ARM phones/tablets — pick this if unsure |
-| [`android/NeinGag-1.0.0-arm64-v8a.apk`](android/NeinGag-1.0.0-arm64-v8a.apk) | Android | 20 MB | 64-bit ARM (almost all phones since ~2017) |
-| [`android/NeinGag-1.0.0-armeabi-v7a.apk`](android/NeinGag-1.0.0-armeabi-v7a.apk) | Android | 18 MB | Older 32-bit ARM devices |
-| [`ios/NeinGag-1.0.0-unsigned.ipa`](ios/NeinGag-1.0.0-unsigned.ipa) | iOS | 8.4 MB | Unsigned — must be signed with your own Apple ID before installing |
+| [`android/NeinGag-1.1.0-universal.apk`](android/NeinGag-1.1.0-universal.apk) | Android | 37 MB | Works on all ARM phones/tablets — pick this if unsure |
+| [`android/NeinGag-1.1.0-arm64-v8a.apk`](android/NeinGag-1.1.0-arm64-v8a.apk) | Android | 21 MB | 64-bit ARM (almost all phones since ~2017) |
+| [`android/NeinGag-1.1.0-armeabi-v7a.apk`](android/NeinGag-1.1.0-armeabi-v7a.apk) | Android | 18 MB | Older 32-bit ARM devices |
+| [`ios/NeinGag-1.1.0-unsigned.ipa`](ios/NeinGag-1.1.0-unsigned.ipa) | iOS | 8.9 MB | Unsigned — must be signed with your own Apple ID before installing |
 
 Requirements: **Android 7.0+** (API 24) · **iOS 15.0+**.
 
@@ -50,7 +50,7 @@ and tapped. Sign it with your own Apple ID using one of these:
 
 1. Install [Sideloadly](https://sideloadly.io/) and iTunes (Windows) / use the
    Mac build.
-2. Connect the iPhone, drag `NeinGag-1.0.0-unsigned.ipa` into Sideloadly.
+2. Connect the iPhone, drag `NeinGag-1.1.0-unsigned.ipa` into Sideloadly.
 3. Enter your Apple ID, press **Start**, and enter the password / 2FA code.
 4. On the phone: **Settings → General → VPN & Device Management → Trust** your
    Apple ID, then open the app.

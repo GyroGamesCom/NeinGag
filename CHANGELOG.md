@@ -1,0 +1,82 @@
+# Changelog
+
+All notable changes to NeinGag are documented here. This project follows
+[Semantic Versioning](https://semver.org/) and the format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [1.1.0] - 2026-12-12
+
+A redesign for a cleaner, more modern look.
+
+### Changed
+
+- New visual system with matching light and dark themes: neutral white cards
+  with a hairline edge on a soft grey canvas (no more tinted cards in light
+  mode), rounder corners and calmer typography.
+- The cat logo in the top bar now opens the menu; the separate menu button is
+  gone. The top bar is frosted glass.
+- Redesigned side menu: account card, prominent Create post button, Library
+  section, and Settings pinned to the bottom.
+- Settings rebuilt as inset, grouped cards with coloured icons, short labels,
+  counts for block lists and sliding segmented controls for theme and dim
+  screen.
+- The floating tab bar follows the theme: frosted white in light mode,
+  graphite in dark mode, with a red highlight for the selected tab.
+- Comment reply rails now hang from the parent comment's avatar.
+
+### Fixed
+
+- Upvotes and downvotes are now obvious in the feed and in comments: an
+  active vote fills its pill with colour (red up, indigo down), with a short
+  bounce and haptic tap.
+- Post buttons that are wider than in the arrange preview no longer get cut
+  off at the right edge of the card.
+
+## [1.0.0] - 2026-12-12
+
+First public release.
+
+### Added
+
+- Home, Top, Trending and Fresh feeds with infinite scroll, optional
+  pull-to-refresh and a confirmation sheet before a double-tap refresh.
+- Per-feed scroll memory and a local SQLite feed cache for instant starts,
+  including from an old or slow connection; caches older than 10 minutes
+  refresh silently in the background.
+- Shared local seen cache: a post seen in one main feed is hidden in the
+  others, and refresh pages past seen posts until it finds unseen ones.
+- Recents: a local history of posts you scrolled past, without saving them.
+- Floating, auto-hiding tab bar with haptic feedback.
+- Full auth: 9GAG/email/password, Google, Facebook, Apple, guest browsing,
+  password reset/change, email verification, account deletion and token
+  renewal.
+- Post composer with photo, GIF and video uploads, tags, anonymous/sensitive
+  flags and upload-quota checks.
+- Post interactions: votes, comments, save (local and server), copy link,
+  download media, block user and open in browser.
+- Media viewer with swipe stages, seamless feed-to-fullscreen video handoff,
+  inline autoplay, gestures and a seek bar.
+- Nested comments with reply trees, pagination, votes, attachments,
+  follow-thread, report and block actions.
+- Profiles, post search, tag pages, blocked tags/titles/interests/users,
+  safe browsing and offensive-comment filtering.
+- Push-notification settings and local reminder toggles with a master switch.
+- Appearance and behaviour settings: theme, dim screen, media controls,
+  gestures, pull-to-refresh, show seen posts, rearrangeable action buttons and
+  cache clearing.
+- Bounded media caches: 80 MB / 300 images in memory, 250 images / 7 days on
+  disk; one inline video at a time with off-screen disposal.
+- Android APKs (universal, arm64-v8a, armeabi-v7a) and an unsigned iOS IPA.
+
+### Known limitations
+
+- The 9GAG API is unofficial and may change without notice.
+- Posting, commenting, voting and server-side saves require an account.
+- Profile Comments scans recent commented posts because 9GAG exposes no
+  direct comment-history endpoint.
+- Some HLS/YouTube video sources may not play.
+- Push notifications are settings parity; the app does not register for
+  remote push delivery.
+
+[1.1.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.1.0
+[1.0.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.0.0
