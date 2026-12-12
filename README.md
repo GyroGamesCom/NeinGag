@@ -11,6 +11,8 @@
 
 Minimal, ad-free 9GAG feed client for Android and iOS, rebuilt as a Flutter app.
 
+🎬 **[Watch the 17-second promo video](promo/neingag-9gag-promo.mp4)**
+
 ## Highlights
 
 - **Picks up exactly where you left off.** Every feed remembers its scroll position and caches its posts locally, so coming back to it — after switching tabs or restarting the app — lands you where you stopped with content already on screen: no spinner, no scrolling to find your place again. A cache older than 10 minutes is updated quietly in the background on open.
