@@ -17,8 +17,14 @@ git config user.email  # 341072947+GyroGamesCom@users.noreply.github.com
 ```
 
 Do not change it. Hooks in `githooks/` (enabled via `core.hooksPath`) block any
-commit or push whose author/committer is not `GyroGamesCom`. Do not bypass them
-with `--no-verify`.
+commit or push whose author/committer is not `GyroGamesCom`. In a fresh clone,
+enable them once with:
+
+```bash
+git config core.hooksPath githooks
+```
+
+Do not bypass them with `--no-verify`.
 
 After committing, verify:
 
