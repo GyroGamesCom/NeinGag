@@ -122,8 +122,18 @@ class RootTopBar extends StatelessWidget {
                       onPressed: onSearch,
                     ),
                     IconButton(
-                      tooltip: 'Notifications',
-                      icon: const Icon(Icons.notifications_none),
+                      tooltip: app.notificationUnreadCount > 0
+                          ? 'Notifications (${app.notificationUnreadCount} unread)'
+                          : 'Notifications',
+                      icon: Badge(
+                        isLabelVisible: app.notificationUnreadCount > 0,
+                        label: Text(
+                          app.notificationUnreadCount > 99
+                              ? '99+'
+                              : '${app.notificationUnreadCount}',
+                        ),
+                        child: const Icon(Icons.notifications_none),
+                      ),
                       onPressed: onNotifications,
                     ),
                     Padding(

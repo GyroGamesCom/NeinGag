@@ -8,9 +8,28 @@ All notable changes to NeinGag are documented here. This project follows
 
 ### Added
 
+- Custom interests in the Interests panel: add your own tag (for example
+  `GTA6`), pin it, and remove it again. Custom entries persist locally and load
+  posts from the matching 9GAG tag.
 - Comment and reply attachments: pick a photo, GIF or video from the gallery
   (or take one with the camera) and send it with the comment.
 - Video comment playback in the fullscreen comment media viewer.
+- Notification inbox with the original app's All/Mentions tabs, unread rows,
+  read-all, the 9GAG avatar and post previews, and the bell badge on the top
+  bar driven by the account's unread count.
+- Notification taps open the notified comment inside NeinGag and scroll to it,
+  including replies that are not on the first comment page.
+
+### Changed
+
+- Opening Interests from the side menu now shows the interests panel right
+  away instead of landing on the first interest.
+
+### Fixed
+
+- Replying to a subcomment now stays in the same two-level thread as the
+  original app: the reply is added next to the other subcomments with an
+  `@name` mention instead of failing on an extra nesting level.
 
 ## [1.1.0] - 2026-12-12
 

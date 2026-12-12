@@ -25,7 +25,7 @@ class RootShell extends StatefulWidget {
 }
 
 class _RootShellState extends State<RootShell>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const _navSlideDuration = Duration(milliseconds: 280);
 
   int _index = 0;
@@ -43,6 +43,7 @@ class _RootShellState extends State<RootShell>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _navAnim = AnimationController(
       vsync: this,
       duration: _navSlideDuration,
@@ -59,8 +60,15 @@ class _RootShellState extends State<RootShell>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _navAnim.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    unawaited(context.read<AppState>().refreshNotificationUnreadCount());
   }
 
   FeedController _make(AppState app, String key, String type) {

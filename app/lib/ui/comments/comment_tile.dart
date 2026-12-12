@@ -75,12 +75,15 @@ class CommentTile extends StatelessWidget {
         : comment.mediaText.isNotEmpty
         ? comment.mediaText
         : '';
-    return Padding(
+    return Container(
       key: highlightKey,
       padding: const EdgeInsets.symmetric(
         horizontal: horizontalPadding,
         vertical: verticalPadding,
       ),
+      color: highlightKey == null
+          ? null
+          : theme.colorScheme.primaryContainer.withValues(alpha: 0.28),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -262,7 +265,9 @@ class CommentTile extends StatelessWidget {
                   ),
                   if (comment.repliesLoaded &&
                       !comment.collapsed &&
-                      comment.childrenTotal > comment.replies.length)
+                      comment.childrenTotal > comment.replies.length &&
+                      (comment.childrenUrl.isNotEmpty ||
+                          (comment.childrenNext?.isNotEmpty ?? false)))
                     Padding(
                       padding: const EdgeInsets.only(left: 4),
                       child: TextButton(

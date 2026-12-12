@@ -23,6 +23,14 @@ class AppState extends ChangeNotifier {
   bool ready = false;
   String? startupError;
 
+  /// Unread notifications reported by 9GAG's notification service. The bell
+  /// icon shows it as a badge; it is cleared when the notification screen is
+  /// opened, matching the original app.
+  int notificationUnreadCount = 0;
+
+  bool _refreshingNotificationBadge = false;
+  int _notificationBadgeVersion = 0;
+
   /// Feed videos do not auto-start until the user has started one video in this
   /// app session. After that first play, scrolling to a video starts it.
   bool videoAutoplayUnlocked = false;
@@ -68,8 +76,72 @@ class AppState extends ChangeNotifier {
     if (isLoggedIn) {
       // Keep the cached toggles active while the cloud profile is refreshed.
       unawaited(refreshCloudContentSettings());
+      unawaited(refreshNotificationUnreadCount());
     }
     ready = true;
+    notifyListeners();
+  }
+
+  /// Pulls the unread notification count used by the bell badge.
+  Future<void> refreshNotificationUnreadCount() async {
+    if (!isLoggedIn) {
+      _setNotificationUnreadCount(0);
+      return;
+    }
+    if (_refreshingNotificationBadge) return;
+    _refreshingNotificationBadge = true;
+    final version = _notificationBadgeVersion;
+    try {
+      final count = await api.notificationUnreadCount();
+      if (!isLoggedIn || version != _notificationBadgeVersion) return;
+      _setNotificationUnreadCount(count);
+    } catch (e) {
+      // The badge is cosmetic; a failed lookup must not break startup.
+      logError('notification badge error: $e');
+    } finally {
+      _refreshingNotificationBadge = false;
+    }
+  }
+
+  /// Clears the bell badge and tells the notification service the user has
+  /// seen the notifications. Called when the notification screen opens.
+  Future<void> markNotificationsSeen() async {
+    _notificationBadgeVersion++;
+    _setNotificationUnreadCount(0);
+    if (!isLoggedIn) return;
+    try {
+      await api.markNotificationsSeen();
+    } catch (e) {
+      logError('Failed to update notification read state: $e');
+    }
+  }
+
+  /// Marks one notification as read on the account.
+  Future<void> markNotificationRead(String id) async {
+    if (!isLoggedIn || id.isEmpty) return;
+    try {
+      await api.markNotificationItemsRead([id]);
+    } catch (e) {
+      logError('Failed to mark notification as read: $e');
+    }
+  }
+
+  /// Marks every notification as read, backing the "Read all" action.
+  Future<void> markAllNotificationsRead() async {
+    _notificationBadgeVersion++;
+    _setNotificationUnreadCount(0);
+    if (!isLoggedIn) return;
+    try {
+      await api.markAllNotificationItemsRead();
+    } catch (e) {
+      logError('Failed to mark all notifications as read: $e');
+    }
+  }
+
+  void _setNotificationUnreadCount(int value) {
+    final next = value < 0 ? 0 : value;
+    if (next == notificationUnreadCount) return;
+    notificationUnreadCount = next;
     notifyListeners();
   }
 
@@ -112,6 +184,7 @@ class AppState extends ChangeNotifier {
     await api.login(loginName, password);
     await _adoptAccountContentSettings();
     notifyListeners();
+    unawaited(refreshNotificationUnreadCount());
   }
 
   Future<void> signUpWithEmail({
@@ -128,6 +201,7 @@ class AppState extends ChangeNotifier {
     );
     await _adoptAccountContentSettings();
     notifyListeners();
+    unawaited(refreshNotificationUnreadCount());
   }
 
   Future<void> loginWithSocial(
@@ -137,6 +211,7 @@ class AppState extends ChangeNotifier {
     await api.loginSocial(provider, accessToken);
     await _adoptAccountContentSettings();
     notifyListeners();
+    unawaited(refreshNotificationUnreadCount());
   }
 
   Future<void> forgotPassword(String email) async {
@@ -176,6 +251,8 @@ class AppState extends ChangeNotifier {
       safeMode: false,
       offensiveMode: true,
     );
+    _notificationBadgeVersion++;
+    _setNotificationUnreadCount(0);
     notifyListeners();
   }
 
@@ -193,6 +270,8 @@ class AppState extends ChangeNotifier {
       safeMode: false,
       offensiveMode: true,
     );
+    _notificationBadgeVersion++;
+    _setNotificationUnreadCount(0);
     notifyListeners();
   }
 
@@ -351,6 +430,18 @@ class AppState extends ChangeNotifier {
 
   Future<void> togglePinnedInterest(String tag) async {
     await settings.togglePinnedInterest(tag);
+    notifyListeners();
+  }
+
+  /// Adds a custom interest and rebuilds listeners when it was accepted.
+  Future<bool> addCustomInterest(String interest) async {
+    final added = await settings.addCustomInterest(interest);
+    if (added) notifyListeners();
+    return added;
+  }
+
+  Future<void> removeCustomInterest(String interest) async {
+    await settings.removeCustomInterest(interest);
     notifyListeners();
   }
 

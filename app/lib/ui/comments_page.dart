@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -22,6 +23,7 @@ class CommentsPage extends StatefulWidget {
     super.key,
     required this.post,
     this.embedded = false,
+    this.focusCommentId,
     this.onInteract,
   });
 
@@ -30,6 +32,10 @@ class CommentsPage extends StatefulWidget {
   /// When true the comment thread is rendered without its own Scaffold/AppBar,
   /// so it can sit underneath a playing video or image.
   final bool embedded;
+
+  /// A comment to reveal once the list loads. Used when a notification points
+  /// at a specific comment (including replies that are not on the first page).
+  final String? focusCommentId;
 
   /// Called when the user touches or scrolls the comment area.
   final VoidCallback? onInteract;
@@ -64,6 +70,13 @@ class _CommentsPageState extends State<CommentsPage> {
   final _postedKey = GlobalKey();
   String? _postedId;
 
+  /// Comment opened from a notification, scrolled to once it is loaded.
+  final _focusKey = GlobalKey();
+  String? _focusId;
+  bool _focusRevealed = false;
+  bool _focusLoading = false;
+  bool _focusAnchorAttempted = false;
+
   List<Comment> _comments = [];
   Map<String, int> _commentVotes = {};
   bool _loading = true;
@@ -81,6 +94,8 @@ class _CommentsPageState extends State<CommentsPage> {
   @override
   void initState() {
     super.initState();
+    final focus = widget.focusCommentId?.trim() ?? '';
+    _focusId = focus.isEmpty ? null : focus;
     _load();
   }
 
@@ -119,7 +134,10 @@ class _CommentsPageState extends State<CommentsPage> {
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() => _loading = false);
+        unawaited(_revealFocusedComment());
+      }
     }
   }
 
@@ -134,11 +152,20 @@ class _CommentsPageState extends State<CommentsPage> {
 
   Future<void> _loadReplies(Comment comment, {bool more = false}) async {
     if (comment.loadingReplies) return;
+    final cursor = more ? comment.childrenNext : null;
+    if ((cursor == null || cursor.isEmpty) && comment.childrenUrl.isEmpty) {
+      // A comment without a children URL has nothing to page through. Its
+      // known replies (for example a just-posted one) are already listed.
+      if (!comment.repliesLoaded) {
+        setState(() => comment.repliesLoaded = true);
+      }
+      return;
+    }
     setState(() => comment.loadingReplies = true);
     try {
       final page = await context.read<AppState>().api.replies(
         comment,
-        cursor: more ? comment.childrenNext : null,
+        cursor: cursor,
       );
       if (!mounted) return;
       setState(() {
@@ -153,6 +180,7 @@ class _CommentsPageState extends State<CommentsPage> {
         comment.childrenNext = page.next;
         comment.loadingReplies = false;
       });
+      unawaited(_revealFocusedComment());
     } catch (e) {
       if (!mounted) return;
       setState(() => comment.loadingReplies = false);
@@ -187,6 +215,7 @@ class _CommentsPageState extends State<CommentsPage> {
         _next = page.next;
         _loadingMore = false;
       });
+      unawaited(_revealFocusedComment());
     } catch (e) {
       if (!mounted) return;
       setState(() => _loadingMore = false);
@@ -205,7 +234,12 @@ class _CommentsPageState extends State<CommentsPage> {
       _showMessage('Log in to comment');
       return;
     }
-    final parentId = _replyTo;
+    final replyToId = _replyTo;
+    final replyTarget = replyToId.isEmpty
+        ? null
+        : _findComment(_comments, replyToId);
+    final parentId = replyTarget?.replyParent ?? replyToId;
+    final replyText = replyTarget?.replyText(text) ?? text;
     final follow = app.settings.followThreadOnReply;
     // Sending is a single action: close the keyboard right away instead of
     // leaving the composer focused while the request and list update finish.
@@ -227,7 +261,7 @@ class _CommentsPageState extends State<CommentsPage> {
       }
       final posted = await app.api.addComment(
         widget.post,
-        text,
+        replyText,
         parent: parentId,
         follow: follow,
         media: media,
@@ -237,8 +271,9 @@ class _CommentsPageState extends State<CommentsPage> {
       final parent = parentId.isEmpty
           ? null
           : _findComment(_comments, parentId);
+      final wasLoaded = parent?.repliesLoaded ?? false;
       setState(() {
-        if (_replyTo == parentId) {
+        if (_replyTo == replyToId) {
           _replyTo = '';
           _replyToName = '';
         }
@@ -251,19 +286,33 @@ class _CommentsPageState extends State<CommentsPage> {
         } else if (parent != null) {
           final known = parent.replies.any((reply) => reply.id == posted.id);
           if (!known) {
-            // Show the reply immediately when its thread is already expanded;
-            // otherwise the child count still needs to grow.
-            if (parent.repliesLoaded) parent.replies.add(posted);
+            // A subcomment's reply is a sibling in the same top-level thread,
+            // so it always lands in the parent's reply list.
+            parent.replies.add(posted);
             parent.childrenTotal += 1;
           }
+          parent.repliesLoaded = true;
           parent.collapsed = false;
         }
       });
       if (parentId.isNotEmpty && follow) {
         _markThreadFollowing(parentId);
       }
-      if (parent != null && !parent.repliesLoaded) {
+      if (parent != null &&
+          !wasLoaded &&
+          !parent.loadingReplies &&
+          parent.childrenUrl.isNotEmpty &&
+          parent.replies.length < parent.childrenTotal) {
+        // Fill in the other replies that were not loaded before. A comment
+        // without a children URL keeps the reply we already have.
         await _loadReplies(parent);
+        // The fetched page may not contain a brand-new reply when the thread
+        // is sorted by hot; keep it visible for the author.
+        if (posted != null &&
+            mounted &&
+            !parent.replies.any((reply) => reply.id == posted.id)) {
+          setState(() => parent.replies.insert(0, posted));
+        }
       }
       if (posted != null) {
         // A media comment's picture can be missing from the create response;
@@ -471,6 +520,146 @@ class _CommentsPageState extends State<CommentsPage> {
       if (found != null) return found;
     }
     return null;
+  }
+
+  /// Reveals the comment a notification pointed at.
+  ///
+  /// The target is usually already in the loaded tree (a first-page or
+  /// explicitly expanded comment). When it is not — a reply deeper in a thread
+  /// or a comment beyond the first page — the comment service's `anchor` mode
+  /// loads the exact page that contains it, which is how the original app
+  /// follows notification and `#cs_comment_id` links.
+  Future<void> _revealFocusedComment() async {
+    final id = _focusId;
+    if (id == null || _focusRevealed || !mounted) return;
+
+    final loaded = _findComment(_comments, id);
+    if (loaded != null) {
+      _revealCommentNode(loaded);
+      return;
+    }
+    if (_focusLoading || _focusAnchorAttempted) return;
+    _focusAnchorAttempted = true;
+    _focusLoading = true;
+    try {
+      final app = context.read<AppState>();
+      var page = await app.api.anchoredComments(widget.post, id, level: 2);
+      var target = _findComment(page.comments, id);
+      if (target == null) {
+        page = await app.api.anchoredComments(widget.post, id, level: 1);
+        target = _findComment(page.comments, id);
+      }
+      if (!mounted || target == null) return;
+
+      CommentPage? parentPage;
+      if (target.level > 1 && target.parent.isNotEmpty) {
+        if (_findComment(_comments, target.parent) == null) {
+          parentPage = await app.api.anchoredComments(
+            widget.post,
+            target.parent,
+            level: 1,
+          );
+        }
+      }
+      if (!mounted) return;
+
+      setState(() {
+        _mergeComments(_comments, parentPage?.comments ?? const []);
+        if (target!.level <= 1) {
+          _mergeComments(_comments, page.comments);
+        } else {
+          final parent = _findComment(_comments, target.parent);
+          if (parent != null) {
+            parent.repliesLoaded = true;
+            parent.collapsed = false;
+            final known = parent.replies.map((reply) => reply.id).toSet();
+            for (final reply in page.comments) {
+              if (reply.id != parent.id && known.add(reply.id)) {
+                parent.replies.add(reply);
+              }
+            }
+            if (parent.childrenTotal < parent.replies.length) {
+              parent.childrenTotal = parent.replies.length;
+            }
+          }
+        }
+      });
+      final revealed = _findComment(_comments, id);
+      if (revealed != null) _revealCommentNode(revealed);
+    } catch (e) {
+      // A comment can be deleted between the notification and the tap; leave
+      // the regular comment list in place instead of showing an error page.
+      logError('Failed to open the notified comment: $e');
+    } finally {
+      _focusLoading = false;
+    }
+  }
+
+  /// Adds [incoming] to [target], skipping ids that are already present.
+  void _mergeComments(List<Comment> target, List<Comment> incoming) {
+    final known = <String>{};
+    void collect(List<Comment> comments) {
+      for (final comment in comments) {
+        if (comment.id.isNotEmpty) known.add(comment.id);
+        collect(comment.replies);
+      }
+    }
+
+    collect(target);
+    for (final comment in incoming) {
+      if (comment.id.isEmpty || !known.add(comment.id)) continue;
+      target.add(comment);
+    }
+  }
+
+  /// Scrolls [comment] into view and marks it as the highlighted row.
+  void _revealCommentNode(Comment comment) {
+    if (_focusRevealed) return;
+    setState(() => _expandPath(_comments, comment.id));
+    _scrollToFocusKey(attempt: 0);
+  }
+
+  /// The comment list is lazy, so a target further down has no render object
+  /// yet. Step through the list until it is built and then let
+  /// [Scrollable.ensureVisible] center it exactly.
+  void _scrollToFocusKey({required int attempt}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _focusRevealed) return;
+      final target = _focusKey.currentContext;
+      if (target != null) {
+        _focusRevealed = true;
+        Scrollable.ensureVisible(
+          target,
+          alignment: 0.25,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+        return;
+      }
+      if (attempt >= 40 || !_scroll.hasClients) return;
+      final position = _scroll.position;
+      final next = (position.pixels + position.viewportDimension * 0.85).clamp(
+        0.0,
+        position.maxScrollExtent,
+      );
+      if (next <= position.pixels + 1) return;
+      _scroll.jumpTo(next);
+      _scrollToFocusKey(attempt: attempt + 1);
+    });
+  }
+
+  /// Expands every thread on the path to [id] so the highlighted row is
+  /// actually laid out.
+  bool _expandPath(List<Comment> comments, String id) {
+    for (final comment in comments) {
+      if (comment.id == id) return true;
+      if (_expandPath(comment.replies, id)) {
+        comment.collapsed = false;
+        comment.repliesLoaded = true;
+        return true;
+      }
+    }
+    return false;
   }
 
   /// Marks every loaded comment in [commentId]'s thread as followed. Used after
@@ -987,6 +1176,12 @@ class _CommentsPageState extends State<CommentsPage> {
     );
   }
 
+  /// The comment row currently highlighted: the one just posted, or the one a
+  /// notification opened.
+  String? get _highlightCommentId => _postedId ?? _focusId;
+
+  Key? get _highlightKey => _postedId != null ? _postedKey : _focusKey;
+
   Widget _body() {
     if (_loading) return const Center(child: CircularProgressIndicator());
     if (_error != null) return ErrorState(message: _error!, onRetry: _load);
@@ -1007,8 +1202,8 @@ class _CommentsPageState extends State<CommentsPage> {
           comment: c,
           depth: 0,
           hideOffensive: hideOffensive,
-          highlightCommentId: _postedId,
-          highlightKey: _postedKey,
+          highlightCommentId: _highlightCommentId,
+          highlightKey: _highlightKey,
           onOpenUser: _openUser,
           onToggleReplies: _toggleReplies,
           onVote: _vote,

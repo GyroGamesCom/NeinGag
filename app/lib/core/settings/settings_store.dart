@@ -29,6 +29,7 @@ class SettingsStore extends ChangeNotifier {
   static const _kSafeBrowsing = 'setting_safe_browsing';
   static const _kHideOffensiveComments = 'setting_hide_offensive_comments';
   static const _kPinnedInterests = 'setting_pinned_interests';
+  static const _kCustomInterests = 'setting_custom_interests';
   static const _kBlockedTitles = 'setting_blocked_titles';
   static const _kBlockedInterests = 'setting_blocked_interests';
   static const _kBlockedTags = 'setting_blocked_tags';
@@ -94,6 +95,11 @@ class SettingsStore extends ChangeNotifier {
 
   final Set<String> pinnedInterests = {};
 
+  /// Interests added by the user, shown after the built-in list in the
+  /// Interests menu. Kept in insertion order as entered (spaces and a leading
+  /// `#` are removed); duplicate matching is case-insensitive.
+  final List<String> customInterests = [];
+
   /// Words and phrases hidden from post titles. Kept as entered; matching is
   /// case-insensitive.
   final Set<String> blockedTitles = {};
@@ -150,6 +156,13 @@ class SettingsStore extends ChangeNotifier {
 
   static String normalizeInterest(String interest) =>
       specs.normalizeInterest(interest);
+
+  /// Shapes user input into a single tag-like interest: trims, drops leading
+  /// `#` markers and removes whitespace, so " #GTA 6 " becomes "GTA6".
+  static String cleanCustomInterest(String interest) => interest
+      .trim()
+      .replaceFirst(RegExp(r'^#+'), '')
+      .replaceAll(RegExp(r'\s+'), '');
 
   bool isTagBlocked(String tag) => blockedTags.contains(normalizeTag(tag));
 
@@ -228,6 +241,13 @@ class SettingsStore extends ChangeNotifier {
     pinnedInterests
       ..clear()
       ..addAll(prefs.getStringList(_kPinnedInterests) ?? const []);
+    customInterests
+      ..clear()
+      ..addAll(
+        (prefs.getStringList(_kCustomInterests) ?? const [])
+            .map(cleanCustomInterest)
+            .where((interest) => interest.isNotEmpty),
+      );
     blockedTitles
       ..clear()
       ..addAll(
@@ -526,6 +546,35 @@ class SettingsStore extends ChangeNotifier {
     if (!pinnedInterests.remove(tag)) pinnedInterests.add(tag);
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kPinnedInterests, pinnedInterests.toList());
+  }
+
+  /// Adds a user-defined interest. Returns false when the value is empty or
+  /// already in the custom list (case-insensitive).
+  Future<bool> addCustomInterest(String interest) async {
+    final value = cleanCustomInterest(interest);
+    if (value.isEmpty) return false;
+    final lower = normalizeInterest(value);
+    if (customInterests.any((tag) => normalizeInterest(tag) == lower)) {
+      return false;
+    }
+    customInterests.add(value);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kCustomInterests, customInterests);
+    return true;
+  }
+
+  /// Removes an interest added by the user and unpins it when it was pinned.
+  Future<void> removeCustomInterest(String interest) async {
+    final lower = normalizeInterest(interest);
+    final before = customInterests.length;
+    customInterests.removeWhere((tag) => normalizeInterest(tag) == lower);
+    if (customInterests.length == before) return;
+    pinnedInterests.removeWhere((tag) => normalizeInterest(tag) == lower);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kCustomInterests, customInterests);
     await prefs.setStringList(_kPinnedInterests, pinnedInterests.toList());
   }
 

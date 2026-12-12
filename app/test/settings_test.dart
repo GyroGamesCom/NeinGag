@@ -179,6 +179,35 @@ void main() {
     expect(reloaded.isInterestBlocked('politics'), isFalse);
   });
 
+  test('custom interests are cleaned, deduplicated and persist', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsStore();
+    await settings.load();
+    expect(settings.customInterests, isEmpty);
+
+    expect(await settings.addCustomInterest(' #GTA 6 '), isTrue);
+    expect(settings.customInterests, ['GTA6']);
+    expect(await settings.addCustomInterest('gta6'), isFalse);
+    expect(await settings.addCustomInterest('   '), isFalse);
+
+    await settings.togglePinnedInterest('GTA6');
+    expect(settings.pinnedInterests, {'GTA6'});
+
+    final reloaded = SettingsStore();
+    await reloaded.load();
+    expect(reloaded.customInterests, ['GTA6']);
+    expect(reloaded.pinnedInterests, {'GTA6'});
+
+    await reloaded.removeCustomInterest('gta6');
+    expect(reloaded.customInterests, isEmpty);
+    expect(reloaded.pinnedInterests, isEmpty);
+
+    final after = SettingsStore();
+    await after.load();
+    expect(after.customInterests, isEmpty);
+    expect(after.pinnedInterests, isEmpty);
+  });
+
   test('replacing blocked tags keeps the set sorted and lowercase', () async {
     SharedPreferences.setMockInitialValues({});
     final settings = SettingsStore();

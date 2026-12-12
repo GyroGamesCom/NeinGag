@@ -97,6 +97,28 @@ class Comment {
 
   bool get isOffensive => offensiveLevel > 0;
 
+  /// The comment id a reply to this comment belongs to.
+  ///
+  /// 9GAG keeps threads two levels deep. Replying to a subcomment joins the
+  /// subcomment's top-level thread instead of nesting a third level, so the
+  /// API receives the top-level comment as `parent`. The reply text also gets
+  /// an `@name` mention so readers know who is being answered.
+  String get replyParent => level > 1 && parent.isNotEmpty ? parent : id;
+
+  /// The text a reply to this comment starts with.
+  ///
+  /// A reply to a subcomment joins the same flat list as its siblings, so it
+  /// gets an `@name` mention to say who is being answered, exactly like the
+  /// original app. A reply to a top-level comment stays unchanged.
+  String replyText(String text) {
+    if (level <= 1) return text;
+    final handle = user.handle.trim();
+    if (handle.isEmpty) return text;
+    final mention = '@$handle ';
+    if (text.toLowerCase().startsWith(mention.toLowerCase())) return text;
+    return '$mention$text';
+  }
+
   /// Applies an optimistic comment vote and returns the previous state so the
   /// caller can roll back if the request fails.
   ///

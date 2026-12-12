@@ -142,10 +142,42 @@ mixin ApiComments on ApiBase {
       );
       return _parseCommentPage(body);
     }
+    // A comment with no children URL has no reply page. Subcomments are the
+    // usual case: 9GAG only keeps two comment levels and gives them none.
+    if (parent.childrenUrl.isEmpty) {
+      return const CommentPage(<Comment>[], null);
+    }
     final form = _cursorForm(parent.childrenUrl);
     form['count'] = '50';
     form['type'] ??= 'hot';
     final body = await _commentCall('/v2/comment-list.json', form);
+    return _parseCommentPage(body);
+  }
+
+  /// Loads the page of comments that contains [commentId].
+  ///
+  /// 9GAG's `anchor` mode is what the original app uses to open a comment
+  /// from a notification or a `#cs_comment_id=…` deep link. `level: 1` returns
+  /// top-level comments around the anchor; `level: 2` returns the reply thread
+  /// around a subcomment.
+  Future<CommentPage> anchoredComments(
+    Post post,
+    String commentId, {
+    required int level,
+    int count = 50,
+  }) async {
+    if (commentId.isEmpty) return const CommentPage(<Comment>[], null);
+    final body = await _commentCall('/v2/comment-list.json', {
+      'appId': ApiBase.commentAppId,
+      'url': post.url,
+      'count': '$count',
+      'type': 'anchor',
+      'level': '$level',
+      'commentId': commentId,
+      'prev': '',
+      'next': '',
+      'feedId': post.feedId,
+    });
     return _parseCommentPage(body);
   }
 
@@ -203,6 +235,11 @@ mixin ApiComments on ApiBase {
   }
 
   /// Posts a comment, or a reply when [parent] is a comment id.
+  ///
+  /// 9GAG keeps threads two levels deep, so a reply to a subcomment is sent
+  /// with the subcomment's top-level comment as [parent] and an `@name`
+  /// prefix in [text]. [Comment.replyParent] and [Comment.replyText] build
+  /// both parts.
   ///
   /// 9GAG returns the created comment under `payload.comment`; it is returned
   /// so callers can show it in place instead of reloading the whole list.

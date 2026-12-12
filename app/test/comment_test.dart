@@ -41,6 +41,39 @@ void main() {
     expect(comment.user.handle, 'someone');
   });
 
+  test('replies to a subcomment stay in the top-level thread', () {
+    final topLevel = Comment.fromJson({
+      'commentId': 'c_1',
+      'parent': 'c_root',
+      'text': 'top level',
+      'level': 1,
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+    final subcomment = Comment.fromJson({
+      'commentId': 'c_2',
+      'parent': 'c_1',
+      'text': 'a reply',
+      'level': 2,
+      'user': {'accountId': '43', 'displayName': 'other'},
+    });
+    final orphan = Comment.fromJson({
+      'commentId': 'c_3',
+      'text': 'no parent',
+      'level': 2,
+      'user': {'accountId': '43', 'displayName': 'other'},
+    });
+
+    expect(topLevel.replyParent, 'c_1');
+    expect(subcomment.replyParent, 'c_1');
+    // A subcomment without a parent falls back to itself; the API flattens it.
+    expect(orphan.replyParent, 'c_3');
+
+    expect(topLevel.replyText('hello'), 'hello');
+    expect(subcomment.replyText('hello'), '@other hello');
+    expect(subcomment.replyText('@other hello'), '@other hello');
+    expect(subcomment.replyText('@Other hello'), '@Other hello');
+  });
+
   test('comment votes toggle between up, down and clear', () {
     final comment = Comment.fromJson({
       'commentId': 'c_8',

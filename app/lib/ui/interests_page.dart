@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/settings.dart';
 import '../state/app_state.dart';
 import 'tag_feed_page.dart';
 
@@ -58,7 +59,13 @@ class InterestsPage extends StatefulWidget {
 }
 
 class _InterestsPageState extends State<InterestsPage> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   String _selected = 'funny';
+
+  /// The narrow-screen drawer opens once, right after the page is built, so
+  /// tapping Interests in the main menu lands on the list of interests instead
+  /// of an arbitrary first interest.
+  bool _menuOpened = false;
 
   void _goHome() {
     Navigator.of(context).popUntil((route) => route.isFirst);
@@ -69,20 +76,88 @@ class _InterestsPageState extends State<InterestsPage> {
     if (closeDrawer) Navigator.of(context).pop();
   }
 
+  Future<void> _addInterest(AppState app, {required bool closeDrawer}) async {
+    final input = await showDialog<String>(
+      context: context,
+      builder: (_) => const _AddInterestDialog(),
+    );
+    if (input == null || !mounted) return;
+
+    final value = SettingsStore.cleanCustomInterest(input);
+    if (value.isEmpty) return;
+    final lower = SettingsStore.normalizeInterest(value);
+    final exists = [
+      ..._interests,
+      ...app.settings.customInterests,
+    ].any((tag) => SettingsStore.normalizeInterest(tag) == lower);
+    final messenger = ScaffoldMessenger.of(context);
+    if (exists) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Interest #$value is already in the list')),
+      );
+      return;
+    }
+
+    await app.addCustomInterest(value);
+    if (!mounted) return;
+    _select(value, closeDrawer: closeDrawer);
+    messenger.showSnackBar(SnackBar(content: Text('Interest #$value added')));
+  }
+
+  Future<void> _removeInterest(AppState app, String tag) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Remove #$tag?'),
+        content: const Text(
+          'The interest disappears from the menu. You can add it again at any '
+          'time.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    await app.removeCustomInterest(tag);
+    if (!mounted) return;
+    if (_selected == tag) setState(() => _selected = _interests.first);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('Interest #$tag removed')));
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 700;
+        if (!wide && !_menuOpened) {
+          _menuOpened = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _scaffoldKey.currentState?.openDrawer();
+          });
+        }
         final menu = _InterestsMenu(
           selected: _selected,
           pinned: app.settings.pinnedInterests,
+          custom: app.settings.customInterests,
           onHome: _goHome,
           onSelect: (tag) => _select(tag, closeDrawer: !wide),
           onPin: app.togglePinnedInterest,
+          onAdd: () => _addInterest(app, closeDrawer: !wide),
+          onRemove: (tag) => _removeInterest(app, tag),
         );
         return Scaffold(
+          key: _scaffoldKey,
           appBar: AppBar(title: Text(wide ? 'Interests' : '#$_selected')),
           drawer: wide ? null : Drawer(child: menu),
           body: wide
@@ -101,6 +176,11 @@ class _InterestsPageState extends State<InterestsPage> {
 
   Widget _content(AppState app) {
     final pinned = app.settings.pinnedInterests;
+    final isPinned = pinned.any(
+      (tag) =>
+          SettingsStore.normalizeInterest(tag) ==
+          SettingsStore.normalizeInterest(_selected),
+    );
     return Column(
       children: [
         Container(
@@ -123,13 +203,9 @@ class _InterestsPageState extends State<InterestsPage> {
               ),
               IconButton(
                 onPressed: () => app.togglePinnedInterest(_selected),
-                tooltip: pinned.contains(_selected)
-                    ? 'Unpin interest'
-                    : 'Pin interest',
+                tooltip: isPinned ? 'Unpin interest' : 'Pin interest',
                 icon: Icon(
-                  pinned.contains(_selected)
-                      ? Icons.push_pin
-                      : Icons.push_pin_outlined,
+                  isPinned ? Icons.push_pin : Icons.push_pin_outlined,
                   size: 20,
                 ),
               ),
@@ -156,23 +232,55 @@ class _InterestsMenu extends StatelessWidget {
   const _InterestsMenu({
     required this.selected,
     required this.pinned,
+    required this.custom,
     required this.onHome,
     required this.onSelect,
     required this.onPin,
+    required this.onAdd,
+    required this.onRemove,
   });
 
   final String selected;
   final Set<String> pinned;
+
+  /// User-defined interests from the settings store.
+  final List<String> custom;
   final VoidCallback onHome;
   final ValueChanged<String> onSelect;
   final ValueChanged<String> onPin;
+  final VoidCallback onAdd;
+  final ValueChanged<String> onRemove;
+
+  bool _isPinned(String tag) {
+    final normalized = SettingsStore.normalizeInterest(tag);
+    return pinned.any(
+      (pinnedTag) => SettingsStore.normalizeInterest(pinnedTag) == normalized,
+    );
+  }
+
+  bool _isCustom(String tag) {
+    final normalized = SettingsStore.normalizeInterest(tag);
+    return custom.any(
+      (customTag) => SettingsStore.normalizeInterest(customTag) == normalized,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final pinnedList = _interests.where(pinned.contains).toList();
-    final unpinnedList = _interests
-        .where((tag) => !pinned.contains(tag))
-        .toList();
+    // Skip custom entries that duplicate a built-in interest, so an older
+    // saved list cannot render the same row twice.
+    final customTags = [
+      for (final tag in custom)
+        if (!_interests.any(
+          (builtin) =>
+              SettingsStore.normalizeInterest(builtin) ==
+              SettingsStore.normalizeInterest(tag),
+        ))
+          tag,
+    ];
+    final all = [..._interests, ...customTags];
+    final pinnedList = all.where(_isPinned).toList();
+    final unpinnedList = all.where((tag) => !_isPinned(tag)).toList();
     return ListView(
       padding: EdgeInsets.zero,
       children: [
@@ -206,6 +314,13 @@ class _InterestsMenu extends StatelessWidget {
           title: const Text('Home'),
           onTap: onHome,
         ),
+        ListTile(
+          dense: true,
+          leading: const Icon(Icons.add_circle_outline_rounded, size: 20),
+          title: const Text('Add interest'),
+          subtitle: const Text('e.g. GTA6'),
+          onTap: onAdd,
+        ),
         const Divider(height: 1),
         if (pinnedList.isNotEmpty) ...[
           const _SectionLabel('Pinned'),
@@ -216,6 +331,7 @@ class _InterestsMenu extends StatelessWidget {
               pinned: true,
               onTap: () => onSelect(tag),
               onPin: () => onPin(tag),
+              onRemove: _isCustom(tag) ? () => onRemove(tag) : null,
             ),
           const Divider(height: 1),
         ],
@@ -228,8 +344,10 @@ class _InterestsMenu extends StatelessWidget {
               pinned: false,
               onTap: () => onSelect(tag),
               onPin: () => onPin(tag),
+              onRemove: _isCustom(tag) ? () => onRemove(tag) : null,
             ),
         ],
+        const SizedBox(height: 12),
       ],
     );
   }
@@ -242,6 +360,7 @@ class _InterestTile extends StatelessWidget {
     required this.pinned,
     required this.onTap,
     required this.onPin,
+    this.onRemove,
   });
 
   final String tag;
@@ -250,6 +369,9 @@ class _InterestTile extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onPin;
 
+  /// Set for user-defined interests only; built-ins cannot be removed.
+  final VoidCallback? onRemove;
+
   @override
   Widget build(BuildContext context) {
     return ListTile(
@@ -257,14 +379,88 @@ class _InterestTile extends StatelessWidget {
       selected: selected,
       leading: Icon(_interestIcons[tag] ?? Icons.tag, size: 20),
       title: Text(tag, maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: IconButton(
-        onPressed: onPin,
-        tooltip: pinned ? 'Unpin' : 'Pin',
-        visualDensity: VisualDensity.compact,
-        icon: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined, size: 18),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            onPressed: onPin,
+            tooltip: pinned ? 'Unpin' : 'Pin',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              pinned ? Icons.push_pin : Icons.push_pin_outlined,
+              size: 18,
+            ),
+          ),
+          if (onRemove != null)
+            IconButton(
+              onPressed: onRemove,
+              tooltip: 'Remove interest',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            ),
+        ],
       ),
       onTap: onTap,
       onLongPress: onPin,
+    );
+  }
+}
+
+class _AddInterestDialog extends StatefulWidget {
+  const _AddInterestDialog();
+
+  @override
+  State<_AddInterestDialog> createState() => _AddInterestDialogState();
+}
+
+class _AddInterestDialogState extends State<_AddInterestDialog> {
+  final TextEditingController _controller = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = SettingsStore.cleanCustomInterest(_controller.text);
+    if (value.isEmpty) {
+      setState(() => _error = 'Enter a name, like GTA6.');
+      return;
+    }
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add interest'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textCapitalization: TextCapitalization.none,
+        textInputAction: TextInputAction.done,
+        maxLength: 30,
+        decoration: InputDecoration(
+          labelText: 'Interest',
+          hintText: 'GTA6',
+          prefixText: '#',
+          errorText: _error,
+          helperText: 'Posts are loaded from the matching 9GAG tag.',
+        ),
+        onChanged: (_) {
+          if (_error != null) setState(() => _error = null);
+        },
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Add')),
+      ],
     );
   }
 }

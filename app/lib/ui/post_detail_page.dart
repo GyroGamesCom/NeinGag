@@ -42,6 +42,7 @@ class PostDetailPage extends StatefulWidget {
     this.siblings,
     this.initiallyExpanded = false,
     this.initiallyComments = false,
+    this.focusCommentId,
     this.initialVideoPosition,
   });
 
@@ -61,6 +62,10 @@ class PostDetailPage extends StatefulWidget {
   /// button uses.
   final bool initiallyComments;
   final Duration? initialVideoPosition;
+
+  /// A comment to scroll to and highlight once the comment list loads. Used by
+  /// notifications so a tap lands on the exact comment being notified about.
+  final String? focusCommentId;
 
   @override
   State<PostDetailPage> createState() => _PostDetailPageState();
@@ -659,6 +664,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
                     key: ValueKey('comments-${post.id}'),
                     post: post,
                     embedded: true,
+                    focusCommentId: widget.focusCommentId,
                     onInteract: _commentsInteracted,
                   ),
                 ),
