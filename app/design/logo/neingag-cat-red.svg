@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="576" height="594" viewBox="0 0 576 594">
+  <defs>
+    <mask id="mask-1" maskUnits="userSpaceOnUse" color-interpolation="sRGB" x="-226" y="-216" width="1028" height="1028">
+    <g>
+      <rect x="-224" y="-214" width="1024" height="1024" fill="#000000"/>
+      <polygon points="76,256 94,36 246,146" fill="#ffffff" stroke="#ffffff" stroke-width="56" stroke-linejoin="round"/>
+      <polygon points="500,256 482,36 330,146" fill="#ffffff" stroke="#ffffff" stroke-width="56" stroke-linejoin="round"/>
+      <path d="M288 106 C476 106 548 206 548 346 C548 486 444 566 288 566 C132 566 28 486 28 346 C28 206 100 106 288 106 Z" fill="#ffffff"/>
+      <path d="M138 334 L242 334 C242 362.719 218.719 386 190 386 C161.281 386 138 362.719 138 334 Z" fill="#000000"/>
+      <path d="M334 334 L438 334 C438 362.719 414.719 386 386 386 C357.281 386 334 362.719 334 334 Z" fill="#000000"/>
+      <path d="M270 408 L306 408 C310 408 310.667 410 308 414 L292 430 C289.333 432.667 286.667 432.667 284 430 L268 414 C265.333 410 266 408 270 408 Z" fill="#000000"/>
+      <path d="M288 432 L288 450 M288 450 C277.333 463.333 265.333 466 252 458 M288 450 C298.667 463.333 310.667 466 324 458" fill="none" stroke="#000000" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    </mask>
+  </defs>
+  <title>logo-cat-red.svg</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <g mask="url(#mask-1)">
+      <g>
+        <rect x="-224" y="-214" width="1024" height="1024" fill="#e5312b"/>
+      </g>
+    </g>
+  </g>
+</svg>

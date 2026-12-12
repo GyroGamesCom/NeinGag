@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../state/app_state.dart';
+import '../cat_logo.dart';
 import '../widgets.dart';
 
 /// The root app bar. It floats above the feed and only slides up when the
@@ -61,13 +62,7 @@ class RootTopBar extends StatelessWidget {
                 Theme.of(context).brightness == Brightness.dark;
             final dimActive = app.settings.dimScreenActive(darkThemeActive);
             return AppBar(
-              title: const Text(
-                'NeinGag',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: -1,
-                ),
-              ),
+              title: const CatLogo(size: 30),
               actions: [
                 if (darkThemeActive || dimActive)
                   IconButton(

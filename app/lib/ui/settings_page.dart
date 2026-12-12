@@ -3,10 +3,12 @@ import 'package:provider/provider.dart';
 
 import '../core/settings.dart';
 import '../state/app_state.dart';
+import 'app_icon_picker.dart';
 import 'blocked_interests_page.dart';
 import 'blocked_tags_page.dart';
 import 'blocked_titles_page.dart';
 import 'blocked_users_page.dart';
+import 'cat_logo.dart';
 import 'login_page.dart';
 import 'post_actions_page.dart';
 import 'push_notifications_page.dart';
@@ -87,6 +89,12 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Text(
               'Auto follows your phone’s light/dark appearance.',
               style: TextStyle(fontSize: 12),
+            ),
+          ),
+          const AppIconPicker(
+            header: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [Divider(), _Header('App icon')],
             ),
           ),
           const Divider(),
@@ -382,7 +390,10 @@ class _SettingsPageState extends State<SettingsPage> {
           const Divider(),
           const _Header('About'),
           const ListTile(
-            leading: Icon(Icons.info_outline),
+            leading: SizedBox(
+              width: 32,
+              child: Center(child: CatLogo(size: 26)),
+            ),
             title: Text('NeinGag'),
             subtitle: Text('A minimal, ad-free feed client.'),
           ),
