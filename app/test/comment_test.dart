@@ -1,7 +1,22 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neingag/models/api_models.dart';
 import 'package:neingag/models/models.dart';
 
 void main() {
+  test('wraps an uploaded image for the comment endpoint', () {
+    const upload = CommentMediaUpload(
+      sourceMeta:
+          '{"type":"STATIC","image":{"url":"https://example.com/a.jpg"}}',
+      hash: 'h_1',
+    );
+
+    expect(
+      upload.userMedia,
+      '[{"type":"STATIC","image":{"url":"https://example.com/a.jpg"}}]',
+    );
+    expect(upload.hash, 'h_1');
+  });
+
   test('parses a text comment', () {
     final comment = Comment.fromJson({
       'commentId': 'c_1',
@@ -134,6 +149,55 @@ void main() {
     expect(comment.mediaFullUrl, 'https://example.com/large.jpg');
     expect(comment.mediaAnimatedUrl, 'https://example.com/animated.gif');
     expect(comment.mediaAspectRatio, closeTo(640 / 360, 0.0001));
+  });
+
+  test('parses a video comment with its poster frame', () {
+    final comment = Comment.fromJson({
+      'commentId': 'c_video',
+      'text': '',
+      'media': [
+        {
+          'imageMetaByType': {
+            'type': 'VIDEO',
+            'video': {
+              'url': 'https://example.com/clip.mp4',
+              'webpUrl': 'https://example.com/poster.webp',
+              'width': 1280,
+              'height': 720,
+            },
+          },
+        },
+      ],
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+
+    expect(comment.hasMedia, isTrue);
+    expect(comment.hasVideo, isTrue);
+    expect(comment.mediaVideoUrl, 'https://example.com/clip.mp4');
+    expect(comment.mediaUrl, 'https://example.com/poster.webp');
+    expect(comment.mediaAspectRatio, closeTo(1280 / 720, 0.0001));
+  });
+
+  test('keeps the video URL away from the image loader without a poster', () {
+    final comment = Comment.fromJson({
+      'commentId': 'c_video_no_poster',
+      'text': '',
+      'attachments': [
+        {
+          'type': 'userMedia',
+          'data': {
+            'type': 'VIDEO',
+            'video': {'url': 'https://example.com/clip.mp4'},
+          },
+        },
+      ],
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+
+    expect(comment.hasMedia, isTrue);
+    expect(comment.hasVideo, isTrue);
+    expect(comment.mediaVideoUrl, 'https://example.com/clip.mp4');
+    expect(comment.mediaUrl, '');
   });
 
   test('parses offensive and sensitive comment flags', () {

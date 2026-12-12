@@ -4,6 +4,14 @@ All notable changes to NeinGag are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Comment and reply attachments: pick a photo, GIF or video from the gallery
+  (or take one with the camera) and send it with the comment.
+- Video comment playback in the fullscreen comment media viewer.
+
 ## [1.1.0] - 2026-12-12
 
 A redesign for a cleaner, more modern look.

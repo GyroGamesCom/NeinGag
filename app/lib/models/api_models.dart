@@ -6,6 +6,20 @@ class CommentPage {
   const CommentPage(this.comments, this.next);
 }
 
+/// A file that has been uploaded to the comment media service and is ready to
+/// be attached to a new comment or reply.
+///
+/// `sourceMeta` is the compact JSON object returned by `/v1/media.json`; the
+/// comment endpoint expects it inside a one-element JSON array.
+class CommentMediaUpload {
+  const CommentMediaUpload({required this.sourceMeta, required this.hash});
+
+  final String sourceMeta;
+  final String hash;
+
+  String get userMedia => '[$sourceMeta]';
+}
+
 /// Upload allowance returned by `GET /v2/post-quota`.
 class UploadQuota {
   final int quota;

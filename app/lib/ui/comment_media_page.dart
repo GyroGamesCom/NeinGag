@@ -4,8 +4,9 @@ import 'package:flutter/services.dart';
 
 import '../core/image_cache.dart';
 import '../models/models.dart';
+import 'media_player.dart';
 
-/// Opens [comment]'s image in the fullscreen pinch-to-zoom viewer.
+/// Opens [comment]'s image or video in the fullscreen viewer.
 void openCommentMedia(BuildContext context, Comment comment) {
   Navigator.of(context, rootNavigator: true).push(
     PageRouteBuilder<void>(
@@ -20,10 +21,10 @@ void openCommentMedia(BuildContext context, Comment comment) {
   );
 }
 
-/// A tappable preview of the image attached to a comment.
+/// A tappable preview of the image or video attached to a comment.
 ///
-/// Tapping opens [CommentMediaPage], where the picture can be pinched to zoom
-/// and swiped down to return to the comment thread.
+/// Tapping opens [CommentMediaPage], where pictures can be pinched to zoom
+/// and videos play full screen.
 class CommentMediaThumbnail extends StatelessWidget {
   const CommentMediaThumbnail({
     super.key,
@@ -43,6 +44,7 @@ class CommentMediaThumbnail extends StatelessWidget {
     final ratio = comment.mediaAspectRatio > 0
         ? comment.mediaAspectRatio.clamp(0.45, 2.6).toDouble()
         : 1.6;
+    final videoOnly = comment.hasVideo && comment.mediaAnimatedUrl.isEmpty;
     return Align(
       alignment: Alignment.centerLeft,
       child: GestureDetector(
@@ -60,24 +62,44 @@ class CommentMediaThumbnail extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  CachedNetworkImage(
-                    cacheManager: AppImageCache.manager,
-                    imageUrl: comment.mediaUrl,
-                    fit: BoxFit.cover,
-                    placeholder: (_, __) => ColoredBox(
-                      color: theme.colorScheme.surfaceContainerHighest,
-                    ),
-                    errorWidget: (_, __, ___) => ColoredBox(
-                      color: theme.colorScheme.surfaceContainerHighest,
-                      child: Center(
-                        child: Icon(
-                          Icons.broken_image_outlined,
-                          color: theme.colorScheme.outline,
-                          size: 28,
+                  if (comment.mediaUrl.isNotEmpty)
+                    CachedNetworkImage(
+                      cacheManager: AppImageCache.manager,
+                      imageUrl: comment.mediaUrl,
+                      fit: BoxFit.cover,
+                      placeholder: (_, __) => ColoredBox(
+                        color: theme.colorScheme.surfaceContainerHighest,
+                      ),
+                      errorWidget: (_, __, ___) => ColoredBox(
+                        color: theme.colorScheme.surfaceContainerHighest,
+                        child: Center(
+                          child: Icon(
+                            Icons.broken_image_outlined,
+                            color: theme.colorScheme.outline,
+                            size: 28,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    const ColoredBox(color: Colors.black),
+                  if (videoOnly)
+                    const Center(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.all(8),
+                          child: Icon(
+                            Icons.play_arrow,
+                            color: Colors.white,
+                            size: 28,
+                          ),
                         ),
                       ),
                     ),
-                  ),
                   if (comment.mediaAnimatedUrl.isNotEmpty)
                     Positioned(
                       left: 6,
@@ -207,8 +229,53 @@ class _CommentMediaPageState extends State<CommentMediaPage> {
       ..setEntry(1, 3, dy);
   }
 
+  Widget _buildVideo(BuildContext context) {
+    final fallback = widget.comment.mediaUrl;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            GagVideoPlayer(
+              url: widget.comment.mediaVideoUrl,
+              autoPlay: true,
+              fallbackImageUrl: fallback.isEmpty ? null : fallback,
+              safeBottom: true,
+              // Pause a feed video that is still playing behind the thread.
+              feedMode: true,
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Material(
+                    color: Colors.black45,
+                    shape: const CircleBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: IconButton(
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.close, color: Colors.white),
+                      tooltip: 'Close',
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (widget.comment.hasVideo && widget.comment.mediaAnimatedUrl.isEmpty) {
+      return _buildVideo(context);
+    }
     final height = MediaQuery.sizeOf(context).height;
     final progress = (_dragDy / 320).clamp(0.0, 1.0);
     return AnnotatedRegion<SystemUiOverlayStyle>(

@@ -149,6 +149,59 @@ mixin ApiComments on ApiBase {
     return _parseCommentPage(body);
   }
 
+  /// Uploads an image, GIF or video for a comment or reply.
+  ///
+  /// The original app posts the file as the multipart part `blob` to
+  /// `/v1/media.json`; the response carries the `sourceMeta` JSON and `hash`
+  /// that `/v1/comment.json` later accepts as `userMedia` and `hash`.
+  Future<CommentMediaUpload> uploadCommentMedia({required File file}) async {
+    if (commentAuth.isEmpty) throw ApiException('Log in to attach media');
+    final ext = p.extension(file.path).toLowerCase();
+    final body = await _multipart(
+      'v1/media.json',
+      absoluteUrl: 'https://comment.9gag.com/v1/media.json',
+      fields: {'auth': commentAuth, 'appId': ApiBase.commentAppId},
+      fileField: 'blob',
+      file: file,
+      filename: ext.isEmpty ? '.jpg' : ext,
+      contentType: _commentMediaContentType(ext),
+    );
+    if (body['status'] != 'OK') {
+      throw ApiException(
+        body['error']?.toString() ?? 'The media could not be uploaded.',
+      );
+    }
+    final payload = (body['payload'] as Map?)?.cast<String, dynamic>();
+    final data = (payload?['data'] as Map?)?.cast<String, dynamic>();
+    final rawSourceMeta = data?['sourceMeta'];
+    final sourceMeta = rawSourceMeta is String
+        ? rawSourceMeta.trim()
+        : rawSourceMeta == null
+        ? ''
+        : jsonEncode(rawSourceMeta);
+    final hash = data?['hash']?.toString() ?? '';
+    if (sourceMeta.isEmpty || hash.isEmpty) {
+      throw ApiException('The media could not be uploaded. Try again.');
+    }
+    return CommentMediaUpload(sourceMeta: sourceMeta, hash: hash);
+  }
+
+  static String _commentMediaContentType(String ext) {
+    return switch (ext) {
+      '.png' => 'image/png',
+      '.gif' => 'image/gif',
+      '.webp' => 'image/webp',
+      '.heic' => 'image/heic',
+      '.heif' => 'image/heif',
+      '.mp4' => 'video/mp4',
+      '.m4v' => 'video/x-m4v',
+      '.mov' => 'video/quicktime',
+      '.webm' => 'video/webm',
+      '.3gp' => 'video/3gpp',
+      _ => 'image/jpeg',
+    };
+  }
+
   /// Posts a comment, or a reply when [parent] is a comment id.
   ///
   /// 9GAG returns the created comment under `payload.comment`; it is returned
@@ -158,6 +211,7 @@ mixin ApiComments on ApiBase {
     String text, {
     String parent = '',
     bool follow = true,
+    CommentMediaUpload? media,
   }) async {
     if (commentAuth.isEmpty) throw ApiException('Log in to comment');
     final body = await _commentCall('/v1/comment.json', {
@@ -169,6 +223,8 @@ mixin ApiComments on ApiBase {
       'parent': parent,
       'follow': follow ? '1' : '0',
       'replyThreadOnly': '0',
+      if (media != null) 'userMedia': media.userMedia,
+      if (media != null) 'hash': media.hash,
       'feedId': post.feedId,
     });
     final payload = body['payload'];

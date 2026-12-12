@@ -17,7 +17,11 @@ class Comment {
   /// Animated GIF version of a media comment, when the API provides one.
   final String mediaAnimatedUrl;
 
-  /// Width / height of the comment image, used to lay the preview out before
+  /// MP4 version of a video comment. GIF comments can also carry one, but the
+  /// animated GIF remains the preferred source for those.
+  final String mediaVideoUrl;
+
+  /// Width / height of the comment media, used to lay the preview out before
   /// the image has downloaded.
   final double mediaAspectRatio;
 
@@ -67,6 +71,7 @@ class Comment {
     required this.mediaUrl,
     this.mediaFullUrl = '',
     this.mediaAnimatedUrl = '',
+    this.mediaVideoUrl = '',
     this.mediaAspectRatio = 0,
     required this.threadId,
     required this.permalink,
@@ -86,7 +91,9 @@ class Comment {
 
   String get timeAgo => relativeTime(timestamp);
 
-  bool get hasMedia => mediaUrl.isNotEmpty;
+  bool get hasMedia => mediaUrl.isNotEmpty || mediaVideoUrl.isNotEmpty;
+
+  bool get hasVideo => mediaVideoUrl.isNotEmpty;
 
   bool get isOffensive => offensiveLevel > 0;
 
@@ -136,6 +143,7 @@ class Comment {
       mediaUrl: media.preview,
       mediaFullUrl: media.full,
       mediaAnimatedUrl: media.animated,
+      mediaVideoUrl: media.video,
       mediaAspectRatio: media.aspectRatio,
       threadId: json['threadId']?.toString() ?? '',
       permalink: json['permalink']?.toString() ?? '',
@@ -207,21 +215,31 @@ class Comment {
         ? data['imageXLarge'] as Map
         : null;
     final animated = data['animated'] is Map ? data['animated'] as Map : null;
+    final video = data['video'] is Map ? data['video'] as Map : null;
 
     final preview = _imageUrl(image);
     final large = _imageUrl(imageXLarge);
     final animatedUrl = _imageUrl(animated);
+    final videoUrl = _videoUrl(video);
+    final videoPoster = _posterUrl(video);
     final ratio =
-        _imageRatio(image) ?? _imageRatio(imageXLarge) ?? fallbackRatio ?? 0;
+        _imageRatio(image) ??
+        _imageRatio(imageXLarge) ??
+        _imageRatio(video) ??
+        fallbackRatio ??
+        0;
 
     return _CommentMedia(
       preview: preview.isNotEmpty
           ? preview
           : large.isNotEmpty
           ? large
-          : animatedUrl,
+          : animatedUrl.isNotEmpty
+          ? animatedUrl
+          : videoPoster,
       full: large.isNotEmpty ? large : preview,
       animated: animatedUrl,
+      video: videoUrl,
       aspectRatio: ratio,
     );
   }
@@ -231,6 +249,20 @@ class Comment {
     final webp = image['webpUrl'];
     if (webp is String && webp.isNotEmpty) return webp;
     final url = image['url'];
+    return url is String ? url : '';
+  }
+
+  /// A video's still is exposed as `webpUrl`; its `url` is the MP4 itself and
+  /// must not be handed to the image loader.
+  static String _posterUrl(Map? media) {
+    if (media == null) return '';
+    final webp = media['webpUrl'];
+    return webp is String ? webp : '';
+  }
+
+  static String _videoUrl(Map? video) {
+    if (video == null) return '';
+    final url = video['url'];
     return url is String ? url : '';
   }
 
@@ -250,15 +282,18 @@ class _CommentMedia {
     this.preview = '',
     this.full = '',
     this.animated = '',
+    this.video = '',
     this.aspectRatio = 0,
   });
 
   final String preview;
   final String full;
   final String animated;
+  final String video;
   final double aspectRatio;
 
-  bool get isEmpty => preview.isEmpty && full.isEmpty && animated.isEmpty;
+  bool get isEmpty =>
+      preview.isEmpty && full.isEmpty && animated.isEmpty && video.isEmpty;
 }
 
 /// A comment made by a profile owner, together with the post it belongs to.

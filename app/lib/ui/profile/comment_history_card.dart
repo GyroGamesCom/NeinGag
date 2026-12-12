@@ -8,7 +8,11 @@ import '../widgets.dart';
 
 /// A comment the user left on a post, shown with a preview of that post.
 class CommentHistoryCard extends StatelessWidget {
-  const CommentHistoryCard({super.key, required this.item, required this.onTap});
+  const CommentHistoryCard({
+    super.key,
+    required this.item,
+    required this.onTap,
+  });
 
   final UserComment item;
   final VoidCallback onTap;
@@ -60,12 +64,12 @@ class CommentHistoryCard extends StatelessWidget {
                   text,
                   style: const TextStyle(fontSize: 14, height: 1.3),
                 )
-              else if (comment.mediaUrl.isEmpty)
+              else if (!comment.hasMedia)
                 const LinkText(
                   '[media comment]',
                   style: TextStyle(fontSize: 14, height: 1.3),
                 ),
-              if (comment.mediaUrl.isNotEmpty)
+              if (comment.hasMedia)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: GestureDetector(
@@ -73,23 +77,51 @@ class CommentHistoryCard extends StatelessWidget {
                     onTap: () => openCommentMedia(context, comment),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(8),
-                      child: CachedNetworkImage(
-                        cacheManager: AppImageCache.manager,
-                        imageUrl: comment.mediaUrl,
-                        width: double.infinity,
+                      child: SizedBox(
                         height: 170,
-                        fit: BoxFit.cover,
-                        placeholder: (_, __) => Container(
-                          height: 170,
-                          color: theme.colorScheme.surfaceContainerHighest,
-                        ),
-                        errorWidget: (_, __, ___) => Container(
-                          height: 170,
-                          color: theme.colorScheme.surfaceContainerHighest,
-                          child: Icon(
-                            Icons.broken_image_outlined,
-                            color: theme.colorScheme.outline,
-                          ),
+                        width: double.infinity,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (comment.mediaUrl.isNotEmpty)
+                              CachedNetworkImage(
+                                cacheManager: AppImageCache.manager,
+                                imageUrl: comment.mediaUrl,
+                                fit: BoxFit.cover,
+                                placeholder: (_, __) => ColoredBox(
+                                  color:
+                                      theme.colorScheme.surfaceContainerHighest,
+                                ),
+                                errorWidget: (_, __, ___) => ColoredBox(
+                                  color:
+                                      theme.colorScheme.surfaceContainerHighest,
+                                  child: Icon(
+                                    Icons.broken_image_outlined,
+                                    color: theme.colorScheme.outline,
+                                  ),
+                                ),
+                              )
+                            else
+                              const ColoredBox(color: Colors.black),
+                            if (comment.hasVideo &&
+                                comment.mediaAnimatedUrl.isEmpty)
+                              const Center(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: Colors.black54,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Padding(
+                                    padding: EdgeInsets.all(10),
+                                    child: Icon(
+                                      Icons.play_arrow,
+                                      color: Colors.white,
+                                      size: 32,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ),

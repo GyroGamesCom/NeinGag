@@ -1,9 +1,15 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:video_player/video_player.dart';
 
 import '../core/log.dart';
+import '../models/api_models.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import 'comments/comment_actions_sheet.dart';
@@ -33,6 +39,9 @@ class CommentsPage extends StatefulWidget {
 }
 
 class _CommentsPageState extends State<CommentsPage> {
+  /// Comment videos are limited by the comment media service.
+  static const _maxVideoDuration = Duration(minutes: 2);
+
   /// Report codes used by 9GAG's comment moderation endpoint. They are not
   /// sequential; each value mirrors the original app's report-type mapping.
   static const _reportReasons = <({String label, int code})>[
@@ -63,6 +72,11 @@ class _CommentsPageState extends State<CommentsPage> {
   String _replyToName = '';
   String? _next;
   bool _loadingMore = false;
+
+  final _picker = ImagePicker();
+  _CommentAttachment? _attachment;
+  bool _sending = false;
+  bool _uploadingAttachment = false;
 
   @override
   void initState() {
@@ -182,12 +196,13 @@ class _CommentsPageState extends State<CommentsPage> {
   }
 
   Future<void> _send() async {
+    if (_sending) return;
     final text = _controller.text.trim();
-    if (text.isEmpty) return;
+    final attachment = _attachment;
+    if (text.isEmpty && attachment == null) return;
     final app = context.read<AppState>();
     if (!app.isLoggedIn) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Log in to comment')));
+      _showMessage('Log in to comment');
       return;
     }
     final parentId = _replyTo;
@@ -195,12 +210,27 @@ class _CommentsPageState extends State<CommentsPage> {
     // Sending is a single action: close the keyboard right away instead of
     // leaving the composer focused while the request and list update finish.
     _focus.unfocus();
+    setState(() {
+      _sending = true;
+      _uploadingAttachment = attachment != null && attachment.upload == null;
+    });
     try {
+      CommentMediaUpload? media = attachment?.upload;
+      if (attachment != null && media == null) {
+        media = await app.api.uploadCommentMedia(
+          file: File(attachment.file.path),
+        );
+        // Keep the upload so a failed comment post can be retried without
+        // sending the same file again.
+        attachment.upload = media;
+        if (mounted) setState(() => _uploadingAttachment = false);
+      }
       final posted = await app.api.addComment(
         widget.post,
         text,
         parent: parentId,
         follow: follow,
+        media: media,
       );
       if (!mounted) return;
       _controller.clear();
@@ -208,8 +238,11 @@ class _CommentsPageState extends State<CommentsPage> {
           ? null
           : _findComment(_comments, parentId);
       setState(() {
-        _replyTo = '';
-        _replyToName = '';
+        if (_replyTo == parentId) {
+          _replyTo = '';
+          _replyToName = '';
+        }
+        _attachment = null;
         if (posted == null) return;
         _postedId = posted.id.isEmpty ? null : posted.id;
         if (parentId.isEmpty) {
@@ -233,16 +266,156 @@ class _CommentsPageState extends State<CommentsPage> {
         await _loadReplies(parent);
       }
       if (posted != null) {
+        // A media comment's picture can be missing from the create response;
+        // the comment list always carries it.
+        if (media != null && !posted.hasMedia) {
+          await _refreshComments();
+        }
         _revealPostedComment();
       } else {
         await _refreshComments();
       }
     } catch (e) {
+      if (mounted) _showMessage(e.toString());
+    } finally {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.toString())));
+        setState(() {
+          _sending = false;
+          _uploadingAttachment = false;
+        });
       }
     }
+  }
+
+  Future<void> _pickAttachment() async {
+    if (_sending) return;
+    if (!context.read<AppState>().isLoggedIn) {
+      _showMessage('Log in to attach media');
+      return;
+    }
+    final choice = await showModalBottomSheet<_AttachmentChoice>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose a photo or GIF'),
+              subtitle: const Text('From your gallery'),
+              onTap: () =>
+                  Navigator.pop(sheetContext, _AttachmentChoice.imageGallery),
+            ),
+            ListTile(
+              leading: const Icon(Icons.video_library_outlined),
+              title: const Text('Choose a video'),
+              subtitle: const Text('Up to 2 minutes'),
+              onTap: () =>
+                  Navigator.pop(sheetContext, _AttachmentChoice.videoGallery),
+            ),
+            if (Platform.isAndroid || Platform.isIOS) ...[
+              ListTile(
+                leading: const Icon(Icons.photo_camera_outlined),
+                title: const Text('Take a photo'),
+                onTap: () =>
+                    Navigator.pop(sheetContext, _AttachmentChoice.imageCamera),
+              ),
+              ListTile(
+                leading: const Icon(Icons.videocam_outlined),
+                title: const Text('Record a video'),
+                subtitle: const Text('Up to 2 minutes'),
+                onTap: () =>
+                    Navigator.pop(sheetContext, _AttachmentChoice.videoCamera),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    final video =
+        choice == _AttachmentChoice.videoGallery ||
+        choice == _AttachmentChoice.videoCamera;
+    final source = switch (choice) {
+      _AttachmentChoice.imageGallery ||
+      _AttachmentChoice.videoGallery => ImageSource.gallery,
+      _AttachmentChoice.imageCamera ||
+      _AttachmentChoice.videoCamera => ImageSource.camera,
+    };
+    try {
+      final picked = video
+          ? await _picker.pickVideo(
+              source: source,
+              maxDuration: _maxVideoDuration,
+            )
+          : await _picker.pickImage(source: source);
+      if (picked == null) return;
+      final file = File(picked.path);
+      final size = await file.length();
+      final ext = p.extension(picked.path).toLowerCase();
+      final animated = ext == '.gif';
+      final limit = video
+          ? 100 * 1024 * 1024
+          : animated
+          ? 5 * 1024 * 1024
+          : 10 * 1024 * 1024;
+      if (size > limit) {
+        _showMessage(
+          video
+              ? 'This video is larger than 100 MB. Try a shorter video.'
+              : animated
+              ? 'This GIF is larger than 5 MB. Try a smaller file.'
+              : 'This image is larger than 10 MB. Try a smaller file.',
+        );
+        return;
+      }
+      if (video) {
+        final duration = await _readVideoDuration(file);
+        if (duration != null && duration > _maxVideoDuration) {
+          _showMessage('Videos can be at most 2 minutes long.');
+          return;
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _attachment = _CommentAttachment(
+          file: picked,
+          sizeBytes: size,
+          isVideo: video,
+        );
+      });
+    } catch (error) {
+      _showMessage('Could not open the picker: $error');
+    }
+  }
+
+  /// Reads a picked video's duration so a long gallery clip is rejected before
+  /// it is uploaded. An unreadable file is left to the server to judge.
+  Future<Duration?> _readVideoDuration(File file) async {
+    final controller = VideoPlayerController.file(file);
+    try {
+      await controller.initialize();
+      return controller.value.duration;
+    } catch (e) {
+      logError('Failed to inspect comment video: $e');
+      return null;
+    } finally {
+      await controller.dispose();
+    }
+  }
+
+  void _clearAttachment() {
+    if (_sending) return;
+    setState(() => _attachment = null);
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   /// Brings the just-posted comment into view after the list rebuilds, so a
@@ -637,15 +810,22 @@ class _CommentsPageState extends State<CommentsPage> {
 
   Widget _composer() {
     final app = context.watch<AppState>();
+    final attachment = _attachment;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (attachment != null) _attachmentPreview(attachment),
         SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+            padding: const EdgeInsets.fromLTRB(4, 6, 8, 6),
             child: Row(
               children: [
+                IconButton(
+                  tooltip: 'Add photo, GIF or video',
+                  onPressed: _sending ? null : _pickAttachment,
+                  icon: const Icon(Icons.image_outlined),
+                ),
                 Expanded(
                   child: TextField(
                     controller: _controller,
@@ -668,8 +848,17 @@ class _CommentsPageState extends State<CommentsPage> {
                   ),
                 ),
                 IconButton.filled(
-                  onPressed: _send,
-                  icon: const Icon(Icons.send),
+                  onPressed: _sending ? null : _send,
+                  icon: _sending
+                      ? SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Theme.of(context).colorScheme.onPrimary,
+                          ),
+                        )
+                      : const Icon(Icons.send),
                 ),
               ],
             ),
@@ -687,6 +876,114 @@ class _CommentsPageState extends State<CommentsPage> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _attachmentPreview(_CommentAttachment attachment) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 8, 0),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: SizedBox(
+              width: 56,
+              height: 56,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (attachment.isVideo)
+                    const ColoredBox(
+                      color: Colors.black,
+                      child: Center(
+                        child: Icon(
+                          Icons.play_circle_fill,
+                          color: Colors.white,
+                          size: 30,
+                        ),
+                      ),
+                    )
+                  else
+                    Image.file(
+                      File(attachment.file.path),
+                      fit: BoxFit.cover,
+                      cacheWidth: 168,
+                      errorBuilder: (_, _, _) => ColoredBox(
+                        color: theme.colorScheme.surfaceContainerHighest,
+                        child: Icon(
+                          Icons.broken_image_outlined,
+                          color: theme.colorScheme.outline,
+                        ),
+                      ),
+                    ),
+                  if (attachment.isGif)
+                    Positioned(
+                      left: 4,
+                      bottom: 4,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 1,
+                          ),
+                          child: Text(
+                            'GIF',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  attachment.file.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _uploadingAttachment
+                      ? 'Uploading…'
+                      : attachment.upload != null
+                      ? 'Ready to send'
+                      : '${attachment.kindLabel} · '
+                            '${_formatBytes(attachment.sizeBytes)}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Remove attachment',
+            onPressed: _sending ? null : _clearAttachment,
+            icon: const Icon(Icons.close, size: 20),
+          ),
+        ],
+      ),
     );
   }
 
@@ -764,4 +1061,38 @@ class _CommentsPageState extends State<CommentsPage> {
     Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => ProfilePage(user: user)));
   }
+}
+
+/// The single image/GIF/video staged in the comment composer.
+class _CommentAttachment {
+  _CommentAttachment({
+    required this.file,
+    required this.sizeBytes,
+    required this.isVideo,
+  });
+
+  final XFile file;
+  final int sizeBytes;
+  final bool isVideo;
+
+  /// Set once the media service has accepted the file, so retrying a failed
+  /// comment post does not upload it again.
+  CommentMediaUpload? upload;
+
+  bool get isGif => p.extension(file.path).toLowerCase() == '.gif';
+
+  String get kindLabel => isVideo
+      ? 'Video'
+      : isGif
+      ? 'GIF'
+      : 'Image';
+}
+
+enum _AttachmentChoice { imageGallery, videoGallery, imageCamera, videoCamera }
+
+String _formatBytes(int bytes) {
+  if (bytes >= 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / 1024).ceil()} KB';
 }

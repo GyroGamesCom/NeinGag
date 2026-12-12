@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:http_parser/http_parser.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/api_models.dart';
@@ -288,13 +289,14 @@ abstract class ApiBase {
   /// 9GAG's edge); other platforms use the regular [IOClient].
   Future<Map<String, dynamic>> _multipart(
     String path, {
+    String? absoluteUrl,
     required Map<String, String> fields,
     required String fileField,
     required File file,
     required String filename,
     required String contentType,
   }) async {
-    final uri = _uri(path);
+    final uri = absoluteUrl == null ? _uri(path) : Uri.parse(absoluteUrl);
     if (Platform.isAndroid) {
       final headers = Map<String, String>.from(_headers())
         ..remove('Content-Type')
@@ -498,7 +500,8 @@ abstract class ApiBase {
 
 /// 9GAG API client. Endpoint groups live in per-domain mixins
 /// (`ApiAuth`, `ApiFeeds`, …) in the sibling part files.
-class Api extends ApiBase with ApiAuth, ApiFeeds, ApiComments, ApiPosts, ApiUsers, ApiPush {
+class Api extends ApiBase
+    with ApiAuth, ApiFeeds, ApiComments, ApiPosts, ApiUsers, ApiPush {
   Api(super.prefs);
 
   // Dart does not inherit statics, so the hash helpers are re-exposed here to
