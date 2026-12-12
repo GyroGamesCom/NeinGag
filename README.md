@@ -2,6 +2,12 @@
 
 A minimal, ad-free 9GAG feed client for Android and iOS rebuilt as a Flutter app.
 
+## Screenshots
+
+| Feed | Video & comments | Settings |
+| :---: | :---: | :---: |
+| <img src="screenshots/feed.png" width="260" alt="Feed"> | <img src="screenshots/comments.png" width="260" alt="Video and comments"> | <img src="screenshots/settings.png" width="260" alt="Settings"> |
+
 ## Download & install
 
 Prebuilt binaries live in [`builds/`](builds/) — see
@@ -26,6 +32,7 @@ The latest builds are also attached to [Releases](https://github.com/GyroGamesCo
 app/           the Flutter client — see app/README.md for features, API notes and build instructions
 builds/        downloadable Android APKs and the unsigned iOS IPA
 design/        app icon sources
+screenshots/   README screenshots
 ```
 
 ## Quick start
