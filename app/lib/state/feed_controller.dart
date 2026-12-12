@@ -1,0 +1,291 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/log.dart';
+import '../models/models.dart';
+import 'app_state.dart';
+
+typedef PageFetcher = Future<Map<String, dynamic>> Function({
+  String? cursor,
+  required int count,
+});
+
+class FeedController extends ChangeNotifier {
+  /// Cached feeds older than this are refreshed in the background on init.
+  static const int _cacheMaxAgeMs = 10 * 60 * 1000;
+
+  FeedController({
+    required this.app,
+    required this.key,
+    required this.fetcher,
+    this.pageSize = 12,
+    this.filterSeen = true,
+  }) {
+    _blockedTitles = Set.of(app.settings.blockedTitles);
+    _blockedInterests = Set.of(app.settings.blockedInterests);
+    _blockedTags = Set.of(app.settings.blockedTags);
+    app.addListener(_onAppChanged);
+  }
+
+  final AppState app;
+  final String key;
+  final PageFetcher fetcher;
+  final int pageSize;
+
+  /// Whether posts already in the local seen cache are hidden. Tag pages keep
+  /// every post so browsing a tag never empties the main feed's unseen list.
+  final bool filterSeen;
+
+  final List<Post> posts = [];
+  String? cursor;
+  bool loading = false;
+  bool loadingMore = false;
+  bool didEnd = false;
+  bool initialized = false;
+  String? error;
+  double savedOffset = 0;
+
+  Set<String> _seen = {};
+  Set<String> _blocked = {};
+  Set<String> _blockedTitles = {};
+  Set<String> _blockedInterests = {};
+  Set<String> _blockedTags = {};
+
+  Future<void> init() async {
+    if (initialized) return;
+    initialized = true;
+    _seen = await app.db.seenIds();
+    _blocked = await app.db.blockedUsers();
+    _blockedTitles = Set.of(app.settings.blockedTitles);
+    _blockedInterests = Set.of(app.settings.blockedInterests);
+    _blockedTags = Set.of(app.settings.blockedTags);
+    savedOffset = await app.db.loadScroll(key);
+    final cache = await app.db.loadFeed(key);
+    if (cache != null && cache.posts.isNotEmpty) {
+      posts
+        ..clear()
+        ..addAll(
+          cache.posts.where(
+            (p) => !_blocked.contains(p.creator?.accountId) && !_isBlocked(p),
+          ),
+        );
+      cursor = cache.after;
+      didEnd = cache.didEnd;
+      notifyListeners();
+      if (DateTime.now().millisecondsSinceEpoch - cache.updatedAt >
+          _cacheMaxAgeMs) {
+        unawaited(refresh(silent: true));
+      }
+    } else {
+      await refresh();
+    }
+  }
+
+  /// Removes posts whose content was blocked while the feed is already on
+  /// screen.
+  void _onAppChanged() {
+    final nextTitles = app.settings.blockedTitles;
+    final nextInterests = app.settings.blockedInterests;
+    final nextTags = app.settings.blockedTags;
+    if (setEquals(nextTitles, _blockedTitles) &&
+        setEquals(nextInterests, _blockedInterests) &&
+        setEquals(nextTags, _blockedTags)) {
+      return;
+    }
+    _blockedTitles = Set.of(nextTitles);
+    _blockedInterests = Set.of(nextInterests);
+    _blockedTags = Set.of(nextTags);
+    final before = posts.length;
+    posts.removeWhere(_isBlocked);
+    if (posts.length != before) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    app.removeListener(_onAppChanged);
+    super.dispose();
+  }
+
+  bool _isBlocked(Post p) {
+    if (p.tags.any((tag) => _blockedTags.contains(tag.trim().toLowerCase()))) {
+      return true;
+    }
+    if (p.interests.any(
+      (interest) => _blockedInterests.contains(interest.trim().toLowerCase()),
+    )) {
+      return true;
+    }
+    if (_blockedTitles.isNotEmpty) {
+      final title = p.title.toLowerCase();
+      if (_blockedTitles.any(
+        (word) => title.contains(word.trim().toLowerCase()),
+      )) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _allowed(Post p) {
+    if (_blocked.contains(p.creator?.accountId)) return false;
+    if (_isBlocked(p)) return false;
+    if (filterSeen && !app.settings.showSeen && _seen.contains(p.id)) {
+      return false;
+    }
+    return true;
+  }
+
+  List<Post> _parse(Map<String, dynamic> data) {
+    final raw = data['posts'];
+    final list = <Post>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map) list.add(Post.fromJson(item.cast<String, dynamic>()));
+      }
+    }
+    return list;
+  }
+
+  var jumpToTopToken = 0;
+
+  Future<void> refresh({bool silent = false, bool jumpToTop = false}) async {
+    if (jumpToTop) jumpToTopToken++;
+    if (loading) {
+      // A refresh cannot start while another request is in flight, but a
+      // jump-to-top must still take effect.
+      if (jumpToTop) notifyListeners();
+      return;
+    }
+    // Keep `loading` true for silent refreshes too: the UI only shows the
+    // full-screen spinner when the list is empty, and loadMore() must not run
+    // concurrently with a refresh that is replacing posts and the cursor.
+    loading = true;
+    error = null;
+    if (!silent || jumpToTop) notifyListeners();
+    try {
+      _seen = await app.db.seenIds();
+      _blocked = await app.db.blockedUsers();
+      _blockedTitles = Set.of(app.settings.blockedTitles);
+      _blockedInterests = Set.of(app.settings.blockedInterests);
+      _blockedTags = Set.of(app.settings.blockedTags);
+
+      final collected = <Post>[];
+      final ids = <String>{};
+      String? nextCursor;
+      var end = false;
+      var rounds = 0;
+
+      do {
+        final data = await fetcher(cursor: nextCursor, count: pageSize);
+        end = (data['didEndOfList'] as num?)?.toInt() == 1;
+        nextCursor = data['after']?.toString();
+        for (final post in _parse(data)) {
+          if (ids.add(post.id) && _allowed(post)) collected.add(post);
+        }
+        rounds++;
+      } while (collected.length < pageSize && !end && rounds < 4);
+
+      posts
+        ..clear()
+        ..addAll(collected);
+      cursor = nextCursor;
+      didEnd = end;
+      await app.db.saveFeed(key, posts, cursor, didEnd);
+    } catch (e) {
+      error = e.toString();
+      logError('feed error [$key]: $e');
+    } finally {
+      loading = false;
+      notifyListeners();
+    }
+  }
+
+  /// How many pages a single [loadMore] call may fetch while every page is
+  /// filtered out (all posts already seen or from blocked users). Reaching
+  /// this cap leaves [didEnd] false so the next scroll keeps paging.
+  static const _loadMoreRounds = 4;
+
+  Future<void> loadMore() async {
+    if (loadingMore || loading || didEnd) return;
+    loadingMore = true;
+    notifyListeners();
+    try {
+      var rounds = 0;
+      var added = 0;
+      var end = false;
+      do {
+        final data = await fetcher(cursor: cursor, count: pageSize);
+        final fetched = _parse(data);
+        final ids = posts.map((p) => p.id).toSet();
+        for (final post in fetched) {
+          if (ids.add(post.id) && _allowed(post)) {
+            posts.add(post);
+            added++;
+          }
+        }
+        final next = data['after']?.toString();
+        final advanced = next != null && next.isNotEmpty && next != cursor;
+        if (advanced) cursor = next;
+        rounds++;
+        // An empty page really is the end of the list. A page that only held
+        // already-seen posts is not: keep asking for the next page instead of
+        // stopping the feed early. If the cursor cannot advance there is
+        // nothing left to request.
+        end =
+            (data['didEndOfList'] as num?)?.toInt() == 1 ||
+            fetched.isEmpty ||
+            !advanced;
+      } while (added == 0 && !end && rounds < _loadMoreRounds);
+
+      didEnd = end;
+      await app.db.saveFeed(key, posts, cursor, didEnd);
+    } catch (e) {
+      error = e.toString();
+    } finally {
+      loadingMore = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> markSeen(Post post) async {
+    if (_seen.contains(post.id)) return;
+    _seen.add(post.id);
+    await app.db.addSeen(post);
+  }
+
+  Future<void> saveOffset(double offset) async {
+    savedOffset = offset;
+    await app.db.saveScroll(key, offset);
+  }
+
+  Future<void> vote(Post post, int score) async {
+    final previous = post.voteState;
+    if (previous == score) {
+      post.voteState = 0;
+      if (score == 1) post.upVotes--;
+      if (score == -1) post.downVotes--;
+      score = 0;
+    } else {
+      if (previous == 1) post.upVotes--;
+      if (previous == -1) post.downVotes--;
+      post.voteState = score;
+      if (score == 1) post.upVotes++;
+      if (score == -1) post.downVotes++;
+    }
+    notifyListeners();
+    try {
+      await app.api.vote(post.id, score, viewType: 'hot', feedId: post.feedId);
+    } catch (e) {
+      post.voteState = previous;
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> reloadBlocks() async {
+    _blocked = await app.db.blockedUsers();
+    posts.removeWhere((p) => _blocked.contains(p.creator?.accountId));
+    notifyListeners();
+  }
+}

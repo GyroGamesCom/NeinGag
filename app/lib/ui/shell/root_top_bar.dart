@@ -1,0 +1,115 @@
+import 'package:flutter/material.dart';
+
+import '../../state/app_state.dart';
+import '../widgets.dart';
+
+/// The root app bar. It floats above the feed and only slides up when the
+/// tab bar hides; the feed never re-lays out, so scrolling does not make the
+/// content jump. The drawer menu button still works because the app bar lives
+/// inside the [Scaffold] it belongs to.
+class RootTopBar extends StatelessWidget {
+  const RootTopBar({
+    super.key,
+    required this.animation,
+    required this.hidden,
+    required this.fullHeight,
+    required this.app,
+    required this.onToggleDimScreen,
+    required this.onToggleAutoplay,
+    required this.onSearch,
+    required this.onNotifications,
+    required this.onProfile,
+  });
+
+  /// Drives the slide between fully visible ([animation] value 1) and tucked
+  /// away (value 0).
+  final Animation<double> animation;
+
+  /// Whether the bar has been hidden by scrolling.
+  final bool hidden;
+
+  /// Height of the bar including the status bar inset.
+  final double fullHeight;
+
+  final AppState app;
+  final VoidCallback onToggleDimScreen;
+  final VoidCallback onToggleAutoplay;
+  final VoidCallback onSearch;
+  final VoidCallback onNotifications;
+  final VoidCallback onProfile;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) {
+        final t = Curves.easeOutCubic.transform(animation.value);
+        return IgnorePointer(
+          ignoring: hidden,
+          child: Transform.translate(
+            offset: Offset(0, -fullHeight * (1 - t)),
+            child: child,
+          ),
+        );
+      },
+      child: SizedBox(
+        height: fullHeight,
+        width: double.infinity,
+        child: Builder(
+          builder: (context) {
+            final darkThemeActive =
+                Theme.of(context).brightness == Brightness.dark;
+            final dimActive = app.settings.dimScreenActive(darkThemeActive);
+            return AppBar(
+              title: const Text(
+                'NeinGag',
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: -1,
+                ),
+              ),
+              actions: [
+                if (darkThemeActive || dimActive)
+                  IconButton(
+                    tooltip: dimActive ? 'Turn dim screen off' : 'Dim screen',
+                    icon: Icon(
+                      dimActive ? Icons.bedtime : Icons.bedtime_outlined,
+                    ),
+                    onPressed: onToggleDimScreen,
+                  ),
+                IconButton(
+                  tooltip: app.settings.autoplayVideos
+                      ? 'Turn autoplay off'
+                      : 'Turn autoplay on',
+                  icon: Icon(
+                    app.settings.autoplayVideos
+                        ? Icons.play_circle_fill
+                        : Icons.play_circle_outline,
+                  ),
+                  onPressed: onToggleAutoplay,
+                ),
+                IconButton(
+                  tooltip: 'Search',
+                  icon: const Icon(Icons.search),
+                  onPressed: onSearch,
+                ),
+                IconButton(
+                  tooltip: 'Notifications',
+                  icon: const Icon(Icons.notifications_none),
+                  onPressed: onNotifications,
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: GestureDetector(
+                    onTap: onProfile,
+                    child: AppAvatar(user: app.user, radius: 16),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

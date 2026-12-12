@@ -1,0 +1,35 @@
+{
+    "name": "NeinGag",
+    "short_name": "NeinGag",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#0B0B0D",
+    "theme_color": "#F03A2E",
+    "description": "NeinGag — a minimal, ad-free 9GAG client.",
+    "orientation": "portrait-primary",
+    "prefer_related_applications": false,
+    "icons": [
+        {
+            "src": "icons/Icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-maskable-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "icons/Icon-maskable-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

@@ -1,0 +1,551 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/api/api.dart';
+import '../core/db.dart';
+import '../core/image_cache.dart';
+import '../core/log.dart';
+import '../core/settings.dart';
+import '../core/social_auth.dart';
+import '../models/api_models.dart';
+import '../models/models.dart';
+import 'block_lists.dart';
+
+class AppState extends ChangeNotifier {
+  late final SharedPreferences prefs;
+  late final Api api;
+  late final SettingsStore settings;
+  late final BlockLists _blockLists;
+  final LocalDb db = LocalDb.instance;
+
+  bool ready = false;
+  String? startupError;
+
+  /// Feed videos do not auto-start until the user has started one video in this
+  /// app session. After that first play, scrolling to a video starts it.
+  bool videoAutoplayUnlocked = false;
+
+  AppUser? get user => api.user;
+  bool get isLoggedIn => api.isLoggedIn;
+  bool get feedCanAutoplay => settings.autoplayVideos && videoAutoplayUnlocked;
+
+  /// Human-readable name of the provider used for the current session.
+  String get loginMethodName => switch (api.loginMethod) {
+    1 => '9GAG',
+    2 => 'Facebook',
+    4 => 'Google',
+    7 => 'Apple',
+    _ => 'guest',
+  };
+
+  bool get hasPassword => user?.hasPassword ?? true;
+  bool get emailVerified => user?.emailVerified ?? false;
+
+  void unlockVideoAutoplay() {
+    if (videoAutoplayUnlocked) return;
+    videoAutoplayUnlocked = true;
+    notifyListeners();
+  }
+
+  /// Incremented whenever the user changes a content preference, so an
+  /// in-flight profile refresh cannot overwrite the optimistic toggle state.
+  int _contentPreferencesVersion = 0;
+
+  Future<void> init() async {
+    prefs = await SharedPreferences.getInstance();
+    api = Api(prefs);
+    settings = SettingsStore();
+    await settings.load();
+    _blockLists = BlockLists(api: api);
+    try {
+      await api.ensureSession();
+    } catch (e) {
+      startupError = e.toString();
+      logError('startup error: $e');
+    }
+    if (isLoggedIn) {
+      // Keep the cached toggles active while the cloud profile is refreshed.
+      unawaited(refreshCloudContentSettings());
+    }
+    ready = true;
+    notifyListeners();
+  }
+
+  /// Copies the signed-in account's content preferences into the local
+  /// settings. Called after login and whenever `/v2/user-profile` refreshes.
+  Future<void> _adoptAccountContentSettings() async {
+    final account = api.user;
+    if (account == null || account.isGuest) return;
+    await settings.applyAccountContentPreferences(
+      safeMode: account.safeMode,
+      offensiveMode: account.offensiveMode,
+    );
+  }
+
+  /// Pulls the latest Safe browsing / Hide offensive comments values from the
+  /// 9GAG profile. Failures leave the locally cached values in place.
+  Future<void> refreshCloudContentSettings() async {
+    if (!isLoggedIn) return;
+    final accountId = user?.accountId ?? '';
+    final userId = user?.userId ?? '';
+    final version = _contentPreferencesVersion;
+    try {
+      await api.refreshSelfProfile();
+      final current = api.user;
+      if (!isLoggedIn || current == null) return;
+      if (accountId.isNotEmpty && current.accountId != accountId) return;
+      if (userId.isNotEmpty && current.userId != userId) return;
+      if (version != _contentPreferencesVersion) return;
+      await settings.applyAccountContentPreferences(
+        safeMode: current.safeMode,
+        offensiveMode: current.offensiveMode,
+      );
+      notifyListeners();
+    } catch (e) {
+      logError('cloud settings error: $e');
+    }
+  }
+
+  Future<void> login(String loginName, String password) async {
+    await api.login(loginName, password);
+    await _adoptAccountContentSettings();
+    notifyListeners();
+  }
+
+  Future<void> signUpWithEmail({
+    required String email,
+    required String fullName,
+    required String password,
+    bool ageVerified = true,
+  }) async {
+    await api.signUpWithEmail(
+      email: email,
+      fullName: fullName,
+      password: password,
+      ageVerified: ageVerified,
+    );
+    await _adoptAccountContentSettings();
+    notifyListeners();
+  }
+
+  Future<void> loginWithSocial(
+    SocialProvider provider,
+    String accessToken,
+  ) async {
+    await api.loginSocial(provider, accessToken);
+    await _adoptAccountContentSettings();
+    notifyListeners();
+  }
+
+  Future<void> forgotPassword(String email) async {
+    await api.forgotPassword(email);
+  }
+
+  Future<void> changePassword(
+    String oldPassword,
+    String newPassword,
+    String newPasswordRepeat,
+  ) async {
+    await api.changePassword(oldPassword, newPassword, newPasswordRepeat);
+  }
+
+  Future<void> setPassword(String newPassword) async {
+    await api.setPassword(newPassword);
+    await api.refreshSelfProfile();
+    notifyListeners();
+  }
+
+  Future<void> resendVerification() async {
+    await api.resendVerification();
+  }
+
+  Future<void> deleteAccount(String password) async {
+    await api.deleteAccount(password);
+    await api.logout();
+    await settings.clearPushNotificationServerData();
+    try {
+      await api.guestToken();
+    } catch (e) {
+      // The account is already gone; keep the local logout even if the
+      // follow-up guest token request fails.
+      logError('Failed to refresh guest token: $e');
+    }
+    await settings.applyAccountContentPreferences(
+      safeMode: false,
+      offensiveMode: true,
+    );
+    notifyListeners();
+  }
+
+  Future<void> refreshProfile() async {
+    await api.refreshSelfProfile();
+    await _adoptAccountContentSettings();
+    notifyListeners();
+  }
+
+  Future<void> logout() async {
+    await api.logout();
+    await settings.clearPushNotificationServerData();
+    await api.guestToken();
+    await settings.applyAccountContentPreferences(
+      safeMode: false,
+      offensiveMode: true,
+    );
+    notifyListeners();
+  }
+
+  Future<void> refreshGuest() async {
+    await api.guestToken();
+    notifyListeners();
+  }
+
+  Future<void> setThemeMode(ThemeMode value) async {
+    await settings.setThemeMode(value);
+    notifyListeners();
+  }
+
+  Future<void> setDarkMode(bool value) async {
+    await settings.setDarkMode(value);
+    notifyListeners();
+  }
+
+  Future<void> setDimScreenMode(DimScreenMode value) async {
+    await settings.setDimScreenMode(value);
+    notifyListeners();
+  }
+
+  Future<void> setShowSeen(bool value) async {
+    await settings.setShowSeen(value);
+    notifyListeners();
+  }
+
+  Future<void> setAutoplayVideos(bool value) async {
+    await settings.setAutoplayVideos(value);
+    notifyListeners();
+  }
+
+  Future<void> setKeepVideoPlaying(bool value) async {
+    await settings.setKeepVideoPlaying(value);
+    notifyListeners();
+  }
+
+  Future<void> setDoubleTapFullscreen(bool value) async {
+    await settings.setDoubleTapFullscreen(value);
+    notifyListeners();
+  }
+
+  Future<void> setFullscreenOverlay(bool value) async {
+    await settings.setFullscreenOverlay(value);
+    notifyListeners();
+  }
+
+  Future<void> setSwipeNextPost(bool value) async {
+    await settings.setSwipeNextPost(value);
+    notifyListeners();
+  }
+
+  Future<void> setFollowThreadOnReply(bool value) async {
+    await settings.setFollowThreadOnReply(value);
+    notifyListeners();
+  }
+
+  Future<void> setPullToRefresh(bool value) async {
+    await settings.setPullToRefresh(value);
+    notifyListeners();
+  }
+
+  Future<void> setAutoHideTabBar(bool value) async {
+    await settings.setAutoHideTabBar(value);
+    notifyListeners();
+  }
+
+  Future<void> setNotificationsOffAll(bool value) async {
+    await settings.setNotificationsOffAll(value);
+    notifyListeners();
+  }
+
+  Future<void> setNotificationOption(String id, bool value) async {
+    await settings.setNotificationOption(id, value);
+    notifyListeners();
+  }
+
+  /// Fetches the account's per-type push categories and caches them locally.
+  Future<UserPushSettings> loadPushNotificationSettings() async {
+    final data = await api.userPushSettings();
+    await settings.setPushNotificationData(
+      types: data.types,
+      settings: data.settings,
+    );
+    notifyListeners();
+    return data;
+  }
+
+  Future<void> updatePushNotificationSettings(Map<String, int> values) async {
+    await api.updateUserPushSettings(values);
+    await settings.setPushNotificationSettings(values);
+    notifyListeners();
+  }
+
+  /// Updates Safe browsing mode locally and, when signed in, on the 9GAG
+  /// profile. A failed cloud update restores the previous local value so the
+  /// toggle never drifts from the account setting.
+  Future<void> setSafeBrowsing(bool value) async {
+    final previous = settings.safeBrowsing;
+    if (previous == value) return;
+    _contentPreferencesVersion++;
+    await settings.setSafeBrowsing(value);
+    notifyListeners();
+    if (!isLoggedIn) return;
+    final account = api.user;
+    try {
+      await api.updateContentSettings(safeMode: value);
+    } catch (e) {
+      await settings.setSafeBrowsing(previous);
+      notifyListeners();
+      rethrow;
+    }
+    if (account != null &&
+        isLoggedIn &&
+        api.user?.accountId == account.accountId) {
+      try {
+        await api.updateCachedUser(account.copyWith(safeMode: value));
+      } catch (e) {
+        // The cloud value is authoritative; a failed local cache write will
+        // be fixed by the next profile refresh.
+        logError('Failed to update safe mode: $e');
+      }
+    }
+  }
+
+  /// Updates Hide offensive comments locally and, when signed in, through the
+  /// account `settings` endpoint (`offensiveMode`).
+  Future<void> setHideOffensiveComments(bool value) async {
+    final previous = settings.hideOffensiveComments;
+    if (previous == value) return;
+    _contentPreferencesVersion++;
+    await settings.setHideOffensiveComments(value);
+    notifyListeners();
+    if (!isLoggedIn) return;
+    final account = api.user;
+    try {
+      await api.updateContentSettings(hideOffensiveComments: value);
+    } catch (e) {
+      await settings.setHideOffensiveComments(previous);
+      notifyListeners();
+      rethrow;
+    }
+    if (account != null &&
+        isLoggedIn &&
+        api.user?.accountId == account.accountId) {
+      try {
+        await api.updateCachedUser(account.copyWith(offensiveMode: value));
+      } catch (e) {
+        // The cloud value is authoritative; a failed local cache write will
+        // be fixed by the next profile refresh.
+        logError('Failed to update offensive mode: $e');
+      }
+    }
+  }
+
+  Future<void> togglePinnedInterest(String tag) async {
+    await settings.togglePinnedInterest(tag);
+    notifyListeners();
+  }
+
+  Future<List<String>> loadBlockedTitles({bool refresh = false}) async {
+    if (refresh && isLoggedIn) {
+      final list = await api.blockedTitles();
+      await settings.setBlockedTitles(list);
+      notifyListeners();
+    }
+    return settings.blockedTitles.toList()..sort();
+  }
+
+  Future<List<String>> addBlockedTitles(Iterable<String> titles) async {
+    final list = await _blockLists.addEntries(
+      local: settings.blockedTitles.toList(),
+      values: titles,
+      entryOf: (value) => value.trim(),
+      keyOf: (value) => value.trim().toLowerCase(),
+      fetchServer: api.blockedTitles,
+      pushServer: api.addBlockedTitles,
+    );
+    await settings.setBlockedTitles(list);
+    notifyListeners();
+    return settings.blockedTitles.toList()..sort();
+  }
+
+  Future<List<String>> removeBlockedTitle(String title) async {
+    if (isLoggedIn) {
+      final list = await api.removeBlockedTitle(title);
+      await settings.setBlockedTitles(list);
+    } else {
+      await settings.unblockTitle(title);
+    }
+    notifyListeners();
+    return settings.blockedTitles.toList()..sort();
+  }
+
+  Future<List<String>> loadBlockedTags({bool refresh = false}) async {
+    if (refresh && isLoggedIn) {
+      final list = await api.blockedTags();
+      await settings.setBlockedTags(list);
+      notifyListeners();
+    }
+    return settings.blockedTags.toList()..sort();
+  }
+
+  Future<List<String>> addBlockedTags(Iterable<String> tags) async {
+    final list = await _blockLists.addEntries(
+      local: settings.blockedTags.toList(),
+      values: tags,
+      entryOf: SettingsStore.normalizeTag,
+      keyOf: SettingsStore.normalizeTag,
+      fetchServer: api.blockedTags,
+      pushServer: api.addBlockedTags,
+    );
+    await settings.setBlockedTags(list);
+    notifyListeners();
+    return settings.blockedTags.toList()..sort();
+  }
+
+  Future<List<String>> removeBlockedTag(String tag) async {
+    if (isLoggedIn) {
+      final list = await api.removeBlockedTag(tag);
+      await settings.setBlockedTags(list);
+    } else {
+      await settings.unblockTag(tag);
+    }
+    notifyListeners();
+    return settings.blockedTags.toList()..sort();
+  }
+
+  Future<void> blockTag(String tag) async {
+    final wasBlocked = settings.isTagBlocked(tag);
+    await settings.blockTag(tag);
+    notifyListeners();
+    if (wasBlocked || !isLoggedIn) return;
+    try {
+      final server = await api.blockedTags();
+      final merged = <String>{...server, ...settings.blockedTags};
+      final list = await api.addBlockedTags(merged.toList());
+      await settings.setBlockedTags(list);
+      notifyListeners();
+    } catch (e) {
+      // Keep the local block even when the server sync fails.
+      logError('Failed to add blocked tags: $e');
+    }
+  }
+
+  Future<void> unblockTag(String tag) async {
+    final wasBlocked = settings.isTagBlocked(tag);
+    await settings.unblockTag(tag);
+    notifyListeners();
+    if (!wasBlocked || !isLoggedIn) return;
+    try {
+      final list = await api.removeBlockedTag(tag);
+      await settings.setBlockedTags(list);
+      notifyListeners();
+    } catch (e) {
+      // Keep the local unblock even when the server sync fails.
+      logError('Failed to remove blocked tag: $e');
+    }
+  }
+
+  Future<void> blockTitle(String title) async {
+    await settings.blockTitle(title);
+    notifyListeners();
+  }
+
+  Future<void> blockInterest(String interest) async {
+    await settings.blockInterest(interest);
+    notifyListeners();
+  }
+
+  Future<void> unblockInterest(String interest) async {
+    await settings.unblockInterest(interest);
+    notifyListeners();
+  }
+
+  Future<List<AppUser>> loadBlockedUsers() async {
+    if (!isLoggedIn) return const [];
+    final users = await api.blockedUsers();
+    await db.replaceBlockedUsers(
+      users.map((user) => user.accountId).where((id) => id.isNotEmpty),
+    );
+    notifyListeners();
+    return users;
+  }
+
+  Future<void> unblockUser(String accountId) async {
+    await api.unblockUser(accountId);
+    await db.unblockUser(accountId);
+    notifyListeners();
+  }
+
+  Future<void> setPostActionVisible(String id, bool value) async {
+    await settings.setActionVisible(id, value);
+    notifyListeners();
+  }
+
+  Future<void> setPostActionX(String id, double x) async {
+    await settings.setActionX(id, x);
+    notifyListeners();
+  }
+
+  Future<void> resetPostActions() async {
+    await settings.resetPostActions();
+    notifyListeners();
+  }
+
+  Future<void> clearSeen() async {
+    await db.clearSeen();
+    notifyListeners();
+  }
+
+  Future<void> clearImageCache() async {
+    await AppImageCache.manager.emptyCache();
+    PaintingBinding.instance.imageCache
+      ..clear()
+      ..clearLiveImages();
+    notifyListeners();
+  }
+
+  Future<void> savePost(Post post, bool save) async {
+    if (save) {
+      await db.saveLocal(post);
+    } else {
+      await db.removeLocal(post.id);
+    }
+    if (isLoggedIn) {
+      try {
+        await api.savePost(post.id, save, feedId: post.feedId);
+      } catch (e) {
+        // Local save is still kept if the server call fails.
+        logError('Failed to save post: $e');
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> blockUser(Post post) async {
+    await blockUserAccount(post.creator?.accountId ?? '');
+  }
+
+  /// Blocks an account from posts and comments alike. The local block is kept
+  /// even for guests or when the server sync fails.
+  Future<void> blockUserAccount(String accountId) async {
+    if (accountId.isEmpty) return;
+    if (isLoggedIn) {
+      try {
+        await api.blockUser(accountId);
+      } catch (e) {
+        logError('Failed to block user: $e');
+      }
+    }
+    await db.blockUser(accountId);
+    notifyListeners();
+  }
+}

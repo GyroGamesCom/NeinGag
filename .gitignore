@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+
+# Local reference material — large, possibly personal; kept on disk for
+# reference but never committed.
+/apk/
+/device-db/
+/analysis/
+
+# Flutter app build output and tooling caches (the nested app/.gitignore
+# covers most of these too; repeated here for the repository root).
+app/build/
+app/.dart_tool/
+app/.flutter-plugins-dependencies
+app/android/local.properties
+app/.idea/
+app/*.iml
+app/android/.kotlin/

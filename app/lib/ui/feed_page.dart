@@ -1,0 +1,158 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../state/app_state.dart';
+import '../state/feed_controller.dart';
+import 'bottom_bar.dart';
+import 'post_card.dart';
+import 'widgets.dart';
+
+class FeedPage extends StatefulWidget {
+  const FeedPage({
+    super.key,
+    required this.controller,
+    required this.title,
+    this.topClearance = 0,
+  });
+
+  final FeedController controller;
+  final String title;
+
+  /// Space kept above the first post for the floating app bar. Once the feed
+  /// scrolls, the posts move underneath the bar instead of the bar pushing the
+  /// list down.
+  final double topClearance;
+
+  @override
+  State<FeedPage> createState() => _FeedPageState();
+}
+
+class _FeedPageState extends State<FeedPage> {
+  final ScrollController _scroll = ScrollController();
+  bool _restored = false;
+  int _jumpToTopToken = 0;
+  Timer? _saveTimer;
+
+  FeedController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _jumpToTopToken = c.jumpToTopToken;
+    c.addListener(_onController);
+    _scroll.addListener(_onScroll);
+    c.init();
+  }
+
+  @override
+  void dispose() {
+    c.removeListener(_onController);
+    _scroll.dispose();
+    _saveTimer?.cancel();
+    super.dispose();
+  }
+
+  void _onController() {
+    if (c.jumpToTopToken != _jumpToTopToken) {
+      _jumpToTopToken = c.jumpToTopToken;
+      _restored = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_scroll.hasClients) return;
+        _scroll.jumpTo(0);
+      });
+    }
+    if (!_restored && c.posts.isNotEmpty && c.savedOffset > 0) {
+      _restored = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_scroll.hasClients) return;
+        final max = _scroll.position.maxScrollExtent;
+        _scroll.jumpTo(math.min(c.savedOffset, max));
+      });
+    }
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    if (position.pixels > position.maxScrollExtent - 700) {
+      c.loadMore();
+    }
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 600), () {
+      c.saveOffset(position.pixels);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pullToRefresh = context.select<AppState, bool>(
+      (app) => app.settings.pullToRefresh,
+    );
+    return AnimatedBuilder(
+      animation: c,
+      builder: (context, _) {
+        final bottomClearance = FloatingTabBar.overlayHeight(context) + 16;
+        final topClearance = widget.topClearance;
+        if (c.loading && c.posts.isEmpty) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (c.error != null && c.posts.isEmpty) {
+          return ErrorState(message: c.error!, onRetry: c.refresh);
+        }
+        if (c.posts.isEmpty) {
+          final empty = ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: const [
+              SizedBox(height: 160),
+              EmptyState(
+                message: 'Nothing new here.\nRefresh or enable “Show seen posts” in Settings.',
+                icon: Icons.done_all,
+              ),
+            ],
+          );
+          return pullToRefresh
+              ? RefreshIndicator(
+                  edgeOffset: topClearance,
+                  onRefresh: c.refresh,
+                  child: empty,
+                )
+              : empty;
+        }
+
+        final list = ListView.builder(
+          controller: _scroll,
+          padding: EdgeInsets.only(top: topClearance, bottom: bottomClearance),
+          itemCount: c.posts.length + (c.didEnd ? 0 : 1),
+          itemBuilder: (context, index) {
+            if (index >= c.posts.length) {
+              return const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              );
+            }
+            final post = c.posts[index];
+            return PostCard(
+              key: ValueKey(post.id),
+              post: post,
+              siblings: c.posts,
+              onVote: c.vote,
+              onBlocked: () {
+                c.reloadBlocks();
+              },
+            );
+          },
+        );
+        return pullToRefresh
+            ? RefreshIndicator(
+                edgeOffset: topClearance,
+                onRefresh: c.refresh,
+                child: list,
+              )
+            : list;
+      },
+    );
+  }
+}

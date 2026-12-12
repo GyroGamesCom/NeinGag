@@ -1,0 +1,252 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:neingag/core/db.dart';
+import 'package:neingag/core/settings.dart';
+import 'package:neingag/models/cached_feed.dart';
+import 'package:neingag/models/models.dart';
+import 'package:neingag/state/app_state.dart';
+import 'package:neingag/state/feed_controller.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'fakes.dart';
+
+class _FakeDb extends FakeLocalDb {
+  Set<String> seen = {};
+  List<Post> savedPosts = [];
+  String? savedCursor;
+  bool savedEnd = false;
+
+  @override
+  Future<Set<String>> seenIds() async => seen;
+
+  @override
+  Future<Set<String>> blockedUsers() async => {};
+
+  @override
+  Future<CachedFeed?> loadFeed(String key) async => null;
+
+  @override
+  Future<void> saveFeed(
+    String key,
+    List<Post> posts,
+    String? after,
+    bool didEnd,
+  ) async {
+    savedPosts = List.of(posts);
+    savedCursor = after;
+    savedEnd = didEnd;
+  }
+
+  @override
+  Future<double> loadScroll(String key) async => 0;
+}
+
+class _FakeApp extends AppState {
+  _FakeApp(this._db);
+
+  final _FakeDb _db;
+  final SettingsStore _settings = SettingsStore();
+
+  @override
+  LocalDb get db => _db;
+
+  @override
+  SettingsStore get settings => _settings;
+
+  @override
+  bool get isLoggedIn => false;
+}
+
+Map<String, dynamic> _postJson(int n) => {
+  'id': '$n',
+  'title': 'Post $n',
+  'url': 'https://9gag.com/gag/$n',
+  'upVoteCount': n,
+};
+
+Map<String, dynamic> _page(int from, int to, String after, {int end = 0}) => {
+  'posts': [for (var n = from; n <= to; n++) _postJson(n)],
+  'after': after,
+  'didEndOfList': end,
+};
+
+void main() {
+  test(
+    'loadMore skips pages filtered as seen instead of ending the feed',
+    () async {
+      final db = _FakeDb()..seen = {for (var n = 1; n <= 12; n++) '$n'};
+      final app = _FakeApp(db);
+      final pages = <String, Map<String, dynamic>>{
+        '': _page(1, 2, '2'),
+        '2': _page(3, 4, '4'),
+        '4': _page(5, 6, '6'),
+        '6': _page(7, 8, '8'),
+        '8': _page(9, 10, '10'),
+        '10': _page(11, 12, '12'),
+        '12': _page(13, 14, '14'),
+      };
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) async => pages[cursor ?? '']!,
+      );
+
+      await controller.init();
+      expect(controller.posts, isEmpty);
+      expect(controller.didEnd, isFalse);
+      expect(controller.cursor, '8');
+
+      await controller.loadMore();
+
+      expect(controller.posts.map((p) => p.id), ['13', '14']);
+      expect(controller.cursor, '14');
+      expect(controller.didEnd, isFalse);
+      expect(db.savedEnd, isFalse);
+    },
+  );
+
+  test('jumpToTop takes effect even while a refresh is in flight', () async {
+    final db = _FakeDb();
+    final app = _FakeApp(db);
+    final firstPage = Completer<Map<String, dynamic>>();
+    var fetches = 0;
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      fetcher: ({cursor, required count}) {
+        fetches++;
+        if (fetches == 1) return firstPage.future;
+        return Future.value(_page(1, 2, '2'));
+      },
+    );
+
+    final refreshing = controller.refresh(jumpToTop: true);
+    expect(controller.jumpToTopToken, 1);
+    expect(controller.loading, isTrue);
+
+    // A second double tap while the request is still running cannot start
+    // another refresh, but it must still scroll the feed to the top.
+    var notified = 0;
+    controller.addListener(() => notified++);
+    unawaited(controller.refresh(jumpToTop: true));
+    expect(controller.jumpToTopToken, 2);
+    expect(notified, 1);
+
+    // The second call did not start another fetch; the first one is still
+    // waiting on the completer.
+    await Future<void>.delayed(Duration.zero);
+    expect(fetches, 1);
+
+    firstPage.complete(_page(1, 2, '2'));
+    await refreshing;
+    expect(controller.loading, isFalse);
+    expect(controller.posts.map((p) => p.id), ['1', '2']);
+  });
+
+  test('hides posts with blocked tags and drops them live', () async {
+    SharedPreferences.setMockInitialValues({});
+    final db = _FakeDb();
+    final app = _FakeApp(db);
+    final pages = <String, Map<String, dynamic>>{
+      '': {
+        'posts': [
+          {
+            ..._postJson(1),
+            'tags': [
+              {'key': 'funny'},
+            ],
+          },
+          {
+            ..._postJson(2),
+            'tags': [
+              {'key': 'politics'},
+            ],
+          },
+        ],
+        'after': '2',
+        'didEndOfList': 1,
+      },
+    };
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      fetcher: ({cursor, required count}) async => pages[cursor ?? '']!,
+    );
+
+    await controller.init();
+    expect(controller.posts.map((p) => p.id), ['1', '2']);
+
+    await app.blockTag('politics');
+    expect(controller.posts.map((p) => p.id), ['1']);
+  });
+
+  test('blocked titles and interests remove posts already on screen', () async {
+    SharedPreferences.setMockInitialValues({});
+    final db = _FakeDb();
+    final app = _FakeApp(db);
+    final pages = <String, Map<String, dynamic>>{
+      '': {
+        'posts': [
+          {
+            'id': '1',
+            'title': 'A huge spoiler inside',
+            'url': 'https://9gag.com/gag/1',
+            'interests': ['funny'],
+          },
+          {
+            'id': '2',
+            'title': 'Normal post',
+            'url': 'https://9gag.com/gag/2',
+            'interests': ['politics'],
+          },
+          {
+            'id': '3',
+            'title': 'Another normal post',
+            'url': 'https://9gag.com/gag/3',
+            'interests': ['funny'],
+          },
+        ],
+        'after': '3',
+        'didEndOfList': 1,
+      },
+    };
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      fetcher: ({cursor, required count}) async => pages[cursor ?? '']!,
+    );
+
+    await controller.init();
+    expect(controller.posts.map((p) => p.id), ['1', '2', '3']);
+
+    await app.blockTitle('spoiler');
+    expect(controller.posts.map((p) => p.id), ['2', '3']);
+
+    await app.blockInterest('politics');
+    expect(controller.posts.map((p) => p.id), ['3']);
+  });
+
+  test('a real end of list still stops loadMore', () async {
+    final db = _FakeDb();
+    final app = _FakeApp(db);
+    final pages = <String, Map<String, dynamic>>{
+      '': _page(1, 2, '2'),
+      '2': _page(3, 4, '4'),
+      '4': _page(5, 6, '6'),
+      '6': _page(7, 8, '8'),
+      '8': _page(9, 10, '10', end: 1),
+    };
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      fetcher: ({cursor, required count}) async => pages[cursor ?? '']!,
+    );
+
+    await controller.init();
+    await controller.loadMore();
+
+    expect(controller.didEnd, isTrue);
+    expect(db.savedEnd, isTrue);
+  });
+}

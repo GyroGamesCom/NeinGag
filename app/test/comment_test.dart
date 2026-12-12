@@ -1,0 +1,167 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:neingag/models/models.dart';
+
+void main() {
+  test('parses a text comment', () {
+    final comment = Comment.fromJson({
+      'commentId': 'c_1',
+      'parent': 'c_0',
+      'text': 'Hello world',
+      'mediaText': 'Hello world',
+      'timestamp': 1797000000,
+      'likeCount': 4,
+      'dislikeCount': 1,
+      'level': 1,
+      'user': {'accountId': '42', 'userId': 'u_42', 'displayName': 'someone'},
+    });
+
+    expect(comment.id, 'c_1');
+    expect(comment.text, 'Hello world');
+    expect(comment.mediaUrl, '');
+    expect(comment.level, 1);
+    expect(comment.likeCount, 4);
+    expect(comment.dislikeCount, 1);
+    expect(comment.voteState, 0);
+    expect(comment.followingThread, isFalse);
+    expect(comment.user.handle, 'someone');
+  });
+
+  test('comment votes toggle between up, down and clear', () {
+    final comment = Comment.fromJson({
+      'commentId': 'c_8',
+      'text': 'ok',
+      'likeCount': 10,
+      'dislikeCount': 2,
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+
+    expect(comment.voteState, 0);
+
+    comment.applyVote(1);
+    expect(comment.voteState, 1);
+    expect(comment.likeCount, 11);
+    expect(comment.dislikeCount, 2);
+
+    comment.applyVote(1);
+    expect(comment.voteState, 0);
+    expect(comment.likeCount, 10);
+
+    comment.applyVote(-1);
+    expect(comment.voteState, -1);
+    expect(comment.likeCount, 10);
+    expect(comment.dislikeCount, 3);
+
+    // Switching directly from down to up moves one count to the other side.
+    comment.applyVote(1);
+    expect(comment.voteState, 1);
+    expect(comment.likeCount, 11);
+    expect(comment.dislikeCount, 2);
+
+    // Tapping the active vote again clears it.
+    comment.applyVote(1);
+    expect(comment.voteState, 0);
+    expect(comment.likeCount, 10);
+    expect(comment.dislikeCount, 2);
+  });
+
+  test('extracts an image from a user media attachment', () {
+    final comment = Comment.fromJson({
+      'commentId': 'c_2',
+      'text': '',
+      'timestamp': 1797000000,
+      'attachments': [
+        {
+          'type': 'userMedia',
+          'data': {
+            'type': 'STATIC',
+            'image': {
+              'url': 'https://example.com/media.jpg',
+              'webpUrl': 'https://example.com/media.webp',
+            },
+          },
+        },
+      ],
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+
+    expect(comment.text, '');
+    expect(comment.mediaUrl, 'https://example.com/media.webp');
+  });
+
+  test('extracts an image from comment media metadata', () {
+    final comment = Comment.fromJson({
+      'commentId': 'c_3',
+      'text': '',
+      'media': [
+        {
+          'imageMetaByType': {
+            'type': 'STATIC',
+            'image': {'url': 'https://example.com/other.jpg'},
+          },
+        },
+      ],
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+
+    expect(comment.mediaUrl, 'https://example.com/other.jpg');
+  });
+
+  test('parses large and animated comment media with its aspect ratio', () {
+    final comment = Comment.fromJson({
+      'commentId': 'c_4',
+      'text': '',
+      'attachments': [
+        {
+          'type': 'userMedia',
+          'data': {
+            'type': 'ANIMATED',
+            'image': {
+              'url': 'https://example.com/still.jpg',
+              'webpUrl': 'https://example.com/still.webp',
+              'width': 640,
+              'height': 360,
+            },
+            'imageXLarge': {'url': 'https://example.com/large.jpg'},
+            'animated': {'url': 'https://example.com/animated.gif'},
+          },
+        },
+      ],
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+
+    expect(comment.hasMedia, isTrue);
+    expect(comment.mediaUrl, 'https://example.com/still.webp');
+    expect(comment.mediaFullUrl, 'https://example.com/large.jpg');
+    expect(comment.mediaAnimatedUrl, 'https://example.com/animated.gif');
+    expect(comment.mediaAspectRatio, closeTo(640 / 360, 0.0001));
+  });
+
+  test('parses offensive and sensitive comment flags', () {
+    final hidden = Comment.fromJson({
+      'commentId': 'c_5',
+      'text': 'edgy',
+      'isOffensive': 1,
+      'isSensitive': 1,
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+    final collapsed = Comment.fromJson({
+      'commentId': 'c_6',
+      'text': 'edgy too',
+      'isOffensive': 2,
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+    final normal = Comment.fromJson({
+      'commentId': 'c_7',
+      'text': 'fine',
+      'isOffensive': 0,
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+
+    expect(hidden.offensiveLevel, 1);
+    expect(hidden.isOffensive, isTrue);
+    expect(hidden.isSensitive, isTrue);
+    expect(collapsed.offensiveLevel, 2);
+    expect(collapsed.isOffensive, isTrue);
+    expect(normal.isOffensive, isFalse);
+  });
+}

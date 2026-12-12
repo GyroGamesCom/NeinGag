@@ -1,0 +1,152 @@
+import 'relative_time.dart';
+import 'user.dart';
+
+class Post {
+  final Map<String, dynamic> raw;
+  final String id;
+  final String url;
+  final String title;
+  final String description;
+  final String type;
+  final int commentsCount;
+  final int creationTs;
+  final bool nsfw;
+  final bool isAnonymous;
+  final List<String> tags;
+  final List<String> interests;
+  final AppUser? creator;
+  final String? imageUrl;
+  final String? videoUrl;
+  final String? posterUrl;
+  final String feedId;
+
+  int upVotes;
+  int downVotes;
+  int voteState; // -1 down, 0 none, 1 up
+
+  Post({
+    required this.raw,
+    required this.id,
+    required this.url,
+    required this.title,
+    required this.description,
+    required this.type,
+    required this.commentsCount,
+    required this.creationTs,
+    required this.nsfw,
+    required this.isAnonymous,
+    required this.tags,
+    required this.interests,
+    required this.creator,
+    required this.imageUrl,
+    required this.videoUrl,
+    required this.posterUrl,
+    required this.feedId,
+    required this.upVotes,
+    required this.downVotes,
+    required this.voteState,
+  });
+
+  String get link {
+    if (url.startsWith('http')) return url;
+    return 'https://$url';
+  }
+
+  String get timeAgo => relativeTime(creationTs);
+
+  bool get hasVideo => videoUrl != null && videoUrl!.isNotEmpty;
+  bool get hasImage => imageUrl != null && imageUrl!.isNotEmpty;
+
+  /// Width / height ratio from the video variant metadata, if available.
+  double? get videoAspectRatio {
+    final images = raw['images'];
+    if (images is! Map) return null;
+    for (final key in ['image700sv', 'image460sv']) {
+      final variant = images[key];
+      if (variant is Map) {
+        final width = (variant['width'] as num?)?.toDouble();
+        final height = (variant['height'] as num?)?.toDouble();
+        if (width != null && height != null && width > 0 && height > 0) {
+          return width / height;
+        }
+      }
+    }
+    return null;
+  }
+
+  factory Post.fromJson(Map<String, dynamic> json) {
+    final images = (json['images'] as Map?)?.cast<String, dynamic>() ?? {};
+    final videoObj = (json['video'] as Map?)?.cast<String, dynamic>();
+
+    String? imageUrl;
+    final image =
+        images['image700'] ?? images['image460'] ?? images['image460sa'];
+    if (image is Map) {
+      imageUrl = image['webpUrl'] as String? ?? image['url'] as String?;
+    }
+
+    String? videoUrl;
+    String? posterUrl;
+    final animated = images['image700sv'] ?? images['image460sv'];
+    if (animated is Map) {
+      videoUrl = animated['url'] as String? ?? animated['h265Url'] as String?;
+      posterUrl = imageUrl;
+    }
+    if (videoObj != null) {
+      videoUrl ??=
+          videoObj['videoUrl'] as String? ??
+          videoObj['hdUrl'] as String? ??
+          videoObj['url'] as String?;
+      posterUrl ??=
+          videoObj['poster'] as String? ?? videoObj['thumbnailUrl'] as String?;
+    }
+
+    final creatorJson = (json['creator'] as Map?)?.cast<String, dynamic>();
+
+    final tags = <String>[];
+    final rawTags = json['tags'];
+    if (rawTags is List) {
+      for (final t in rawTags) {
+        if (t is Map && t['key'] is String) tags.add(t['key'] as String);
+      }
+    }
+
+    final interests = <String>[];
+    final rawInterests = json['interests'];
+    if (rawInterests is List) {
+      for (final interest in rawInterests) {
+        if (interest is String && interest.isNotEmpty) interests.add(interest);
+      }
+    }
+
+    final voted = json['isVoted']?.toString() ?? '0';
+    int voteState = 0;
+    if (voted == '1') voteState = 1;
+    if (voted == '-1') voteState = -1;
+
+    return Post(
+      raw: json,
+      id: json['id']?.toString() ?? '',
+      url: json['url']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
+      type: json['type']?.toString() ?? 'Photo',
+      commentsCount: (json['commentsCount'] as num?)?.toInt() ?? 0,
+      creationTs: (json['creationTs'] as num?)?.toInt() ?? 0,
+      nsfw: (json['nsfw'] as num?)?.toInt() == 1,
+      isAnonymous: json['isAnonymous'] == true || json['isAnonymous'] == 1,
+      tags: tags,
+      interests: interests,
+      creator: creatorJson == null ? null : AppUser.fromJson(creatorJson),
+      imageUrl: imageUrl,
+      videoUrl: videoUrl,
+      posterUrl: posterUrl,
+      feedId: json['feedId']?.toString() ?? '',
+      upVotes: (json['upVoteCount'] as num?)?.toInt() ?? 0,
+      downVotes: (json['downVoteCount'] as num?)?.toInt() ?? 0,
+      voteState: voteState,
+    );
+  }
+
+  Map<String, dynamic> toJson() => raw;
+}

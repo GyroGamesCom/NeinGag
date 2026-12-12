@@ -1,0 +1,108 @@
+import 'package:flutter/material.dart';
+
+import 'package:neingag/models/models.dart';
+
+/// Shows the comment action sheet and returns the chosen action string, or
+/// `null` when the sheet is dismissed.
+Future<String?> showCommentActionsSheet({
+  required BuildContext context,
+  required Comment comment,
+  required bool canReport,
+  required bool canBlock,
+  required bool canCopyText,
+  Future<bool>? followStatus,
+}) {
+  return showModalBottomSheet<String>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetContext) => SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.share_outlined),
+            title: const Text('Share comment'),
+            onTap: () => Navigator.pop(sheetContext, 'share'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.link),
+            title: const Text('Copy comment link'),
+            onTap: () => Navigator.pop(sheetContext, 'copy-link'),
+          ),
+          ListTile(
+            enabled: canCopyText,
+            leading: const Icon(Icons.copy_outlined),
+            title: const Text('Copy comment text'),
+            onTap: canCopyText
+                ? () => Navigator.pop(sheetContext, 'copy-text')
+                : null,
+          ),
+          _FollowThreadTile(comment: comment, status: followStatus),
+          if (canReport)
+            ListTile(
+              leading: const Icon(Icons.report_outlined),
+              title: const Text('Report comment'),
+              onTap: () => Navigator.pop(sheetContext, 'report'),
+            ),
+          if (canBlock)
+            ListTile(
+              leading: const Icon(Icons.block),
+              title: const Text('Block user'),
+              onTap: () => Navigator.pop(sheetContext, 'block'),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Follow/unfollow row for the comment action sheet, showing a spinner while
+/// the thread's current follow state is still being fetched.
+class _FollowThreadTile extends StatelessWidget {
+  const _FollowThreadTile({required this.comment, this.status});
+
+  final Comment comment;
+  final Future<bool>? status;
+
+  @override
+  Widget build(BuildContext context) {
+    if (status == null) {
+      final following = comment.followingThread;
+      return ListTile(
+        leading: Icon(
+          following
+              ? Icons.notifications_active_outlined
+              : Icons.notifications_none,
+        ),
+        title: Text(following ? 'Unfollow thread' : 'Follow thread'),
+        onTap: () => Navigator.pop(context, following ? 'unfollow' : 'follow'),
+      );
+    }
+    return FutureBuilder<bool>(
+      future: status,
+      builder: (context, snapshot) {
+        final following = snapshot.data ?? comment.followingThread;
+        final loading = snapshot.connectionState == ConnectionState.waiting;
+        return ListTile(
+          leading: Icon(
+            following
+                ? Icons.notifications_active_outlined
+                : Icons.notifications_none,
+          ),
+          title: Text(following ? 'Unfollow thread' : 'Follow thread'),
+          trailing: loading
+              ? const SizedBox(
+                  height: 16,
+                  width: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : null,
+          onTap: loading
+              ? null
+              : () => Navigator.pop(context, following ? 'unfollow' : 'follow'),
+        );
+      },
+    );
+  }
+}

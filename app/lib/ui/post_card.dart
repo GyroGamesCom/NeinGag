@@ -1,0 +1,646 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:gal/gal.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:visibility_detector/visibility_detector.dart';
+
+import '../core/image_cache.dart';
+import '../models/models.dart';
+import '../state/app_state.dart';
+import 'fullscreen_media_page.dart';
+import 'media_player.dart';
+import 'multi_tap_detector.dart';
+import 'page_routes.dart';
+import 'post_card/actions_row.dart';
+import 'post_detail_page.dart';
+import 'profile/profile_page.dart';
+import 'tag_feed_page.dart';
+import 'widgets.dart';
+
+class PostCard extends StatefulWidget {
+  const PostCard({
+    super.key,
+    required this.post,
+    this.siblings,
+    this.onVote,
+    this.onBlocked,
+    this.trackSeen = true,
+  });
+
+  final Post post;
+
+  /// The list this card belongs to, used to open the next post when swiping
+  /// left in the fullscreen viewer.
+  final List<Post>? siblings;
+  final Future<void> Function(Post post, int score)? onVote;
+  final VoidCallback? onBlocked;
+  final bool trackSeen;
+
+  @override
+  State<PostCard> createState() => _PostCardState();
+}
+
+class _PostCardState extends State<PostCard> {
+  final _videoKey = GlobalKey<GagVideoPlayerState>();
+  bool _saved = false;
+  bool _revealNsfw = false;
+  bool _seenReported = false;
+  bool _inlineVideoStarted = false;
+  bool _inlineVideoVisible = false;
+  bool _routeOpen = false;
+  bool _autoStartScheduled = false;
+
+  Post get post => widget.post;
+
+  @override
+  void initState() {
+    super.initState();
+    context.read<AppState>().db.isLocalSaved(post.id).then((v) {
+      if (mounted) setState(() => _saved = v);
+    });
+  }
+
+  Future<void> _vote(int score) async {
+    final handler = widget.onVote;
+    try {
+      if (handler != null) {
+        await handler(post, score);
+      } else {
+        final app = context.read<AppState>();
+        final previous = post.voteState;
+        if (previous == score) {
+          post.voteState = 0;
+          if (score == 1) post.upVotes--;
+          if (score == -1) post.downVotes--;
+          score = 0;
+        } else {
+          if (previous == 1) post.upVotes--;
+          if (previous == -1) post.downVotes--;
+          post.voteState = score;
+          if (score == 1) post.upVotes++;
+          if (score == -1) post.downVotes++;
+        }
+        setState(() {});
+        await app.api.vote(post.id, score, feedId: post.feedId);
+      }
+      if (mounted) setState(() {});
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Vote failed: $e')));
+        setState(() {});
+      }
+    }
+  }
+
+  Future<void> _toggleSave() async {
+    final app = context.read<AppState>();
+    final next = !_saved;
+    await app.savePost(post, next);
+    if (mounted) setState(() => _saved = next);
+  }
+
+  Future<void> _copyLink() async {
+    await Clipboard.setData(ClipboardData(text: post.link));
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Link copied')));
+    }
+  }
+
+  Future<void> _download() async {
+    final mediaUrl = post.videoUrl ?? post.imageUrl;
+    if (mediaUrl == null || mediaUrl.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('No media to download')));
+      return;
+    }
+    try {
+      final isVideo = post.videoUrl != null && post.videoUrl!.isNotEmpty;
+      if (isVideo) {
+        final dir = await getTemporaryDirectory();
+        final path = '${dir.path}/${post.id}.mp4';
+        await Dio().download(mediaUrl, path);
+        await Gal.putVideo(path, album: 'NeinGag');
+      } else {
+        final res = await Dio().get<List<int>>(
+          mediaUrl,
+          options: Options(responseType: ResponseType.bytes),
+        );
+        await Gal.putImageBytes(
+          Uint8List.fromList(res.data!),
+          album: 'NeinGag',
+          name: post.id,
+        );
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Saved to gallery')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Download failed: $e')));
+      }
+    }
+  }
+
+  Future<void> _block() async {
+    final app = context.read<AppState>();
+    await app.blockUser(post);
+    widget.onBlocked?.call();
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('User blocked')));
+    }
+  }
+
+  void _openProfile() {
+    final creator = post.creator;
+    if (post.isAnonymous || creator == null || !creator.hasProfile) return;
+    FeedVideoPlayback.pauseAll();
+    Navigator.of(context).push(
+      CupertinoPageRoute<void>(builder: (_) => ProfilePage(user: creator)),
+    );
+  }
+
+  void _openTag(String tag) {
+    if (tag.trim().isEmpty) return;
+    FeedVideoPlayback.pauseAll();
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => TagFeedPage(tag: tag)));
+  }
+
+  void _onVideoVisibility(VisibilityInfo info) {
+    if (!post.hasVideo) return;
+    final visible = info.visibleFraction >= 0.55;
+    if (visible == _inlineVideoVisible) return;
+    _inlineVideoVisible = visible;
+
+    // The fullscreen viewer shares this player's controller, so the feed
+    // being covered by its route must not stop playback. The player is handed
+    // over as-is and keeps running underneath the viewer.
+    if (_routeOpen) return;
+
+    if (!visible) {
+      _videoKey.currentState?.pause();
+      return;
+    }
+
+    final app = context.read<AppState>();
+    if (!app.feedCanAutoplay) return;
+
+    if (!_inlineVideoStarted) {
+      setState(() => _inlineVideoStarted = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _inlineVideoVisible && !_routeOpen) {
+          _videoKey.currentState?.play();
+        }
+      });
+    } else {
+      _videoKey.currentState?.play();
+    }
+  }
+
+  void _scheduleAutoStart() {
+    if (_autoStartScheduled) return;
+    _autoStartScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _autoStartScheduled = false;
+      if (!mounted ||
+          _inlineVideoStarted ||
+          !_inlineVideoVisible ||
+          _routeOpen) {
+        return;
+      }
+      final app = context.read<AppState>();
+      if (!app.feedCanAutoplay) return;
+      setState(() => _inlineVideoStarted = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _inlineVideoVisible && !_routeOpen) {
+          _videoKey.currentState?.play();
+        }
+      });
+    });
+  }
+
+  void _playInline() {
+    final app = context.read<AppState>();
+    if (post.hasVideo && app.settings.autoplayVideos) {
+      app.unlockVideoAutoplay();
+    }
+    _inlineVideoVisible = true;
+    setState(() => _inlineVideoStarted = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _videoKey.currentState?.play();
+    });
+  }
+
+  void _toggleInlineVideo() {
+    if (!_inlineVideoStarted) {
+      _playInline();
+      return;
+    }
+    final player = _videoKey.currentState;
+    if (player == null) {
+      _playInline();
+      return;
+    }
+    if (player.isPlaying) {
+      player.pause();
+    } else {
+      player.play();
+    }
+  }
+
+  Future<void> _openDetail() async {
+    final app = context.read<AppState>();
+    if (post.hasVideo && app.settings.autoplayVideos) {
+      app.unlockVideoAutoplay();
+    }
+    _routeOpen = true;
+    // Do not pause here: the viewer attaches to this player's live controller,
+    // so the video keeps running frame-for-frame while the route changes.
+    final player = _videoKey.currentState;
+    final wasPlaying = player?.isPlaying ?? false;
+    final position = player?.position ?? Duration.zero;
+
+    await Navigator.of(context).push(
+      InstantPageRoute<void>(
+        builder: (_) => PostDetailPage(
+          post: post,
+          siblings: widget.siblings,
+          initiallyExpanded: true,
+          initialVideoPosition: position,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    setState(() => _routeOpen = false);
+    // The viewer may have been left in its comments-only stage, which pauses
+    // the shared video. The feed card is visible again now, so continue the
+    // video that was playing when the viewer was opened.
+    if (wasPlaying && _inlineVideoVisible && post.hasVideo) {
+      await _videoKey.currentState?.play();
+    }
+  }
+
+  Future<void> _openFullscreen() async {
+    final app = context.read<AppState>();
+    if (post.hasVideo && app.settings.autoplayVideos) {
+      app.unlockVideoAutoplay();
+    }
+    _routeOpen = true;
+    final player = _videoKey.currentState;
+    final wasPlaying = player?.isPlaying ?? false;
+    var position = player?.position ?? Duration.zero;
+    player?.pause();
+
+    final mediaPosts = fullscreenMediaPosts(widget.siblings ?? <Post>[post]);
+    if (!mediaPosts.any((p) => p.id == post.id)) {
+      mediaPosts.insert(0, post);
+    }
+    final index = mediaPosts.indexWhere((p) => p.id == post.id);
+
+    await Navigator.of(context).push(
+      InstantPageRoute<void>(
+        builder: (_) => FullscreenMediaPage(
+          posts: mediaPosts,
+          initialIndex: index < 0 ? 0 : index,
+          showOverlay: app.settings.fullscreenOverlay,
+          initialVideoPosition: position,
+          onPositionChanged: post.hasVideo ? (value) => position = value : null,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    setState(() => _routeOpen = false);
+    if (!_inlineVideoVisible || !post.hasVideo) return;
+    // The fullscreen viewer used the same live controller, so playback only
+    // needs to continue where it stopped; no seek back is required.
+    if (wasPlaying) await _videoKey.currentState?.play();
+  }
+
+  Future<void> _openComments() async {
+    final app = context.read<AppState>();
+    if (post.hasVideo && app.settings.autoplayVideos) {
+      app.unlockVideoAutoplay();
+    }
+    _routeOpen = true;
+    // The viewer stays mounted on the same controller, so opening the comments
+    // stage is just a layout change: no seek or reload. The viewer pauses a
+    // playing video because the comments-only stage hides it and resumes it
+    // once the media is visible again.
+    final player = _videoKey.currentState;
+    final wasPlaying = player?.isPlaying ?? false;
+    final position = player?.position ?? Duration.zero;
+
+    // Open the full viewer at its comments stage. The media stays mounted but
+    // clipped away, so the usual swipes (down to split, up to media, left for
+    // the next post) reveal and control it exactly like the post viewer.
+    await Navigator.of(context).push(
+      InstantPageRoute<void>(
+        builder: (_) => PostDetailPage(
+          post: post,
+          siblings: widget.siblings,
+          initiallyComments: true,
+          initialVideoPosition: position,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    setState(() => _routeOpen = false);
+    // Popping the viewer while it is still comments-only makes the feed card
+    // visible again; continue the video that was playing before it was hidden.
+    if (wasPlaying && _inlineVideoVisible && post.hasVideo) {
+      await _videoKey.currentState?.play();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final autoplayEnabled = context.select<AppState, bool>(
+      (app) => app.settings.autoplayVideos,
+    );
+    final autoplayUnlocked = context.select<AppState, bool>(
+      (app) => app.videoAutoplayUnlocked,
+    );
+    if (post.hasVideo && autoplayEnabled && autoplayUnlocked) {
+      _scheduleAutoStart();
+    }
+    final actionsVersion = context.select<AppState, int>(
+      (app) => app.settings.actionConfigVersion,
+    );
+
+    final theme = Theme.of(context);
+    final card = Card(
+      margin: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _header(theme),
+          if (post.title.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+              child: Text(
+                post.title,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  height: 1.25,
+                ),
+              ),
+            ),
+          _media(theme),
+          if (post.tags.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: TagWrap(tags: post.tags, onTap: _openTag),
+            ),
+          PostActionRow(
+            post: post,
+            saved: _saved,
+            version: actionsVersion,
+            onVote: _vote,
+            onOpenComments: _openComments,
+            onToggleSave: _toggleSave,
+          ),
+        ],
+      ),
+    );
+    if (!widget.trackSeen) return card;
+    return VisibilityDetector(
+      key: ValueKey('seen-${post.id}'),
+      onVisibilityChanged: (info) {
+        if (!_seenReported && info.visibleFraction > 0.55) {
+          _seenReported = true;
+          context.read<AppState>().db.addSeen(post);
+        }
+      },
+      child: card,
+    );
+  }
+
+  Widget _header(ThemeData theme) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 4, 0),
+      child: Row(
+        children: [
+          InkWell(
+            onTap: post.isAnonymous ? null : _openProfile,
+            customBorder: const CircleBorder(),
+            child: AppAvatar(user: post.creator, radius: 16),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: InkWell(
+              onTap: post.isAnonymous ? null : _openProfile,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            post.isAnonymous
+                                ? 'Anonymous'
+                                : (post.creator?.handle ?? 'NeinGag'),
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        if (post.creator != null &&
+                            !post.isAnonymous &&
+                            post.creator!.isVerified)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 4),
+                            child: Icon(
+                              Icons.verified,
+                              size: 13,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                      ],
+                    ),
+                    Text(
+                      post.timeAgo,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: theme.colorScheme.outline,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert),
+            onSelected: (value) async {
+              switch (value) {
+                case 'save':
+                  await _toggleSave();
+                case 'copy':
+                  await _copyLink();
+                case 'download':
+                  await _download();
+                case 'block':
+                  await _block();
+                case 'browser':
+                  await launchUrl(
+                    Uri.parse(post.link),
+                    mode: LaunchMode.externalApplication,
+                  );
+              }
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'save',
+                child: Text(_saved ? 'Remove from saved' : 'Save post'),
+              ),
+              const PopupMenuItem(value: 'copy', child: Text('Copy link')),
+              const PopupMenuItem(
+                value: 'download',
+                child: Text('Download media'),
+              ),
+              const PopupMenuItem(value: 'block', child: Text('Block user')),
+              const PopupMenuItem(
+                value: 'browser',
+                child: Text('Open in browser'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _turnOffSafeBrowsing() async {
+    final app = context.read<AppState>();
+    try {
+      await app.setSafeBrowsing(false);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text('Could not turn off safe browsing: $e')),
+          );
+      }
+    }
+  }
+
+  Widget _media(ThemeData theme) {
+    final safeBrowsing = context.select<AppState, bool>(
+      (app) => app.settings.safeBrowsing,
+    );
+    if (post.nsfw && safeBrowsing) {
+      return SizedBox(
+        height: 200,
+        child: SensitivePostCover(onTurnOff: _turnOffSafeBrowsing),
+      );
+    }
+    if (post.nsfw && !_revealNsfw) {
+      return InkWell(
+        onTap: () => setState(() => _revealNsfw = true),
+        child: Container(
+          height: 180,
+          width: double.infinity,
+          color: theme.colorScheme.surfaceContainerHighest,
+          child: const Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.visibility_off_outlined, size: 36),
+              SizedBox(height: 8),
+              Text('NSFW — tap to reveal'),
+            ],
+          ),
+        ),
+      );
+    }
+    final image = post.imageUrl;
+    final video = post.videoUrl;
+    if (image == null && video == null) return const SizedBox.shrink();
+    final doubleTapEnabled = context
+        .read<AppState>()
+        .settings
+        .doubleTapFullscreen;
+
+    if (video != null) {
+      return VisibilityDetector(
+        key: ValueKey('feed-video-${post.id}'),
+        onVisibilityChanged: _onVideoVisibility,
+        child: MultiTapDetector(
+          onTap: _openDetail,
+          onDoubleTap: _toggleInlineVideo,
+          child: _inlineVideoStarted
+              ? AspectRatio(
+                  aspectRatio: post.videoAspectRatio ?? 4 / 3,
+                  child: GagVideoPlayer(
+                    key: _videoKey,
+                    url: video,
+                    autoPlay: false,
+                    showControls: true,
+                    fallbackImageUrl: image,
+                    feedMode: true,
+                    interceptTaps: false,
+                  ),
+                )
+              : Stack(
+                  alignment: Alignment.center,
+                  children: [_poster(image), _inlinePlayButton()],
+                ),
+        ),
+      );
+    }
+
+    return MultiTapDetector(
+      onTap: _openDetail,
+      onDoubleTap: doubleTapEnabled ? _openFullscreen : null,
+      child: _poster(image),
+    );
+  }
+
+  Widget _poster(String? image) {
+    if (image == null) return const SizedBox(height: 200);
+    return CachedNetworkImage(
+      cacheManager: AppImageCache.manager,
+      imageUrl: image,
+      width: double.infinity,
+      fit: BoxFit.fitWidth,
+      placeholder: (_, __) => const AspectRatio(
+        aspectRatio: 4 / 3,
+        child: Center(child: CircularProgressIndicator()),
+      ),
+      errorWidget: (_, __, ___) => const AspectRatio(
+        aspectRatio: 4 / 3,
+        child: Center(child: Icon(Icons.broken_image_outlined, size: 42)),
+      ),
+    );
+  }
+
+  Widget _inlinePlayButton() {
+    return IgnorePointer(
+      child: Container(
+        decoration: const BoxDecoration(
+          color: Colors.black45,
+          shape: BoxShape.circle,
+        ),
+        padding: const EdgeInsets.all(14),
+        child: const Icon(Icons.play_arrow, color: Colors.white, size: 40),
+      ),
+    );
+  }
+}
