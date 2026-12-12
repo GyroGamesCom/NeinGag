@@ -1,6 +1,6 @@
 # NeinGag
 
-A minimal, ad-free 9GAG feed client for Android and iOS rebuilt as a Flutter app.
+Minimal, ad-free 9GAG feed client for Android and iOS, rebuilt as a Flutter app.
 
 ## Screenshots
 
