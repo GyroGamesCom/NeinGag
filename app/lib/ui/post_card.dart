@@ -29,6 +29,7 @@ class PostCard extends StatefulWidget {
     this.siblings,
     this.onVote,
     this.onBlocked,
+    this.onDeleted,
     this.trackSeen = true,
   });
 
@@ -39,6 +40,10 @@ class PostCard extends StatefulWidget {
   final List<Post>? siblings;
   final Future<void> Function(Post post, int score)? onVote;
   final VoidCallback? onBlocked;
+
+  /// Called after this post was deleted on 9GAG, so the owning list can drop
+  /// it immediately.
+  final VoidCallback? onDeleted;
   final bool trackSeen;
 
   @override
@@ -157,6 +162,35 @@ class _PostCardState extends State<PostCard> {
     if (mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('User blocked')));
+    }
+  }
+
+  Future<void> _deletePost() async {
+    final app = context.read<AppState>();
+    if (!app.isLoggedIn) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Log in to delete posts')));
+      return;
+    }
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: 'Delete post?',
+      message: 'This post and its comments will be permanently deleted. This cannot be undone.',
+    );
+    if (!confirmed || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await app.deletePost(post);
+      if (!mounted) return;
+      widget.onDeleted?.call();
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('Post deleted')));
+    } catch (e) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Could not delete post: $e')));
     }
   }
 
@@ -429,6 +463,8 @@ class _PostCardState extends State<PostCard> {
   }
 
   Widget _header(ThemeData theme) {
+    final app = context.read<AppState>();
+    final canDelete = app.isLoggedIn && post.isOwnedBy(app.user);
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 12, 4, 0),
       child: Row(
@@ -504,6 +540,8 @@ class _PostCardState extends State<PostCard> {
                     Uri.parse(post.link),
                     mode: LaunchMode.externalApplication,
                   );
+                case 'delete':
+                  await _deletePost();
               }
             },
             itemBuilder: (context) => [
@@ -521,6 +559,28 @@ class _PostCardState extends State<PostCard> {
                 value: 'browser',
                 child: Text('Open in browser'),
               ),
+              if (canDelete) ...[
+                const PopupMenuDivider(),
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.delete_outline,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        'Delete post',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           ),
         ],

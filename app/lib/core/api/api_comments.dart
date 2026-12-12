@@ -274,6 +274,39 @@ mixin ApiComments on ApiBase {
     return null;
   }
 
+  /// Permanently deletes one of the signed-in user's comments or replies.
+  ///
+  /// The original app sends `DELETE /v1/comment.json/<commentId>` to the
+  /// comment service with the comment auth, app id and the post URL in
+  /// headers. Replies use the same endpoint as their parent comment.
+  Future<void> deleteComment(
+    String commentId, {
+    required String postUrl,
+  }) async {
+    if (commentAuth.isEmpty) throw ApiException('Log in to delete comments');
+    if (commentId.isEmpty) throw ApiException('Comment unavailable');
+    Future<Map<String, dynamic>> send() {
+      final request = http.Request(
+        'DELETE',
+        Uri.parse('https://comment.9gag.com/v1/comment.json/$commentId'),
+      );
+      request.headers.addAll({
+        ..._headers(),
+        'auth': commentAuth,
+        'appId': ApiBase.commentAppId,
+        'url': postUrl,
+      });
+      return _send(request);
+    }
+
+    final body = await _withAuthRetry(send);
+    if (body['status'] != 'OK') {
+      throw ApiException(
+        body['error']?.toString() ?? 'The comment could not be deleted.',
+      );
+    }
+  }
+
   Future<void> likeComment(
     String commentId,
     int value, {

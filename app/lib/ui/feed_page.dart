@@ -142,6 +142,7 @@ class _FeedPageState extends State<FeedPage> {
               onBlocked: () {
                 c.reloadBlocks();
               },
+              onDeleted: () => c.removePost(post.id),
             );
           },
         );

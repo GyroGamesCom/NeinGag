@@ -31,7 +31,7 @@ class Comment {
   final int level;
   int childrenTotal;
   final int timestamp;
-  final bool isDeleted;
+  bool isDeleted;
 
   /// 0 = normal, 1 = 9GAG hides it, 2 = 9GAG shows it collapsed. Both non-zero
   /// values are comments the "Hide offensive comments" toggle should mask.
@@ -90,6 +90,14 @@ class Comment {
   });
 
   String get timeAgo => relativeTime(timestamp);
+
+  /// Whether [me] wrote this comment. The comment API exposes both ids, and a
+  /// post or comment can carry only one of them depending on the endpoint.
+  bool isOwnedBy(AppUser? me) {
+    if (me == null) return false;
+    if (user.userId.isNotEmpty && user.userId == me.userId) return true;
+    return user.accountId.isNotEmpty && user.accountId == me.accountId;
+  }
 
   bool get hasMedia => mediaUrl.isNotEmpty || mediaVideoUrl.isNotEmpty;
 

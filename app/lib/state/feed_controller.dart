@@ -288,4 +288,14 @@ class FeedController extends ChangeNotifier {
     posts.removeWhere((p) => _blocked.contains(p.creator?.accountId));
     notifyListeners();
   }
+
+  /// Drops a post the user deleted, updating the cached feed immediately so a
+  /// relaunch does not bring it back.
+  void removePost(String postId) {
+    final before = posts.length;
+    posts.removeWhere((p) => p.id == postId);
+    if (posts.length == before) return;
+    unawaited(app.db.saveFeed(key, posts, cursor, didEnd));
+    notifyListeners();
+  }
 }

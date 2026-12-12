@@ -261,4 +261,18 @@ void main() {
     expect(collapsed.isOffensive, isTrue);
     expect(normal.isOffensive, isFalse);
   });
+
+  test('recognises comments written by the signed-in account', () {
+    final comment = Comment.fromJson({
+      'commentId': 'c_mine',
+      'text': 'hello',
+      'user': {'accountId': 'a_1', 'userId': 'u_1', 'displayName': 'me'},
+    });
+
+    expect(comment.isOwnedBy(const AppUser(userId: 'u_1')), isTrue);
+    expect(comment.isOwnedBy(const AppUser(accountId: 'a_1')), isTrue);
+    expect(comment.isOwnedBy(const AppUser(accountId: 'a_2')), isFalse);
+    expect(comment.isOwnedBy(null), isFalse);
+    expect(comment.isOwnedBy(const AppUser(loginName: 'guest')), isFalse);
+  });
 }

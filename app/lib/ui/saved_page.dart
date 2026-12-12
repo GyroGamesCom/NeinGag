@@ -52,8 +52,17 @@ class _SavedPageState extends State<SavedPage> {
           : ListView.builder(
               padding: const EdgeInsets.only(bottom: 24),
               itemCount: _posts.length,
-              itemBuilder: (context, i) =>
-                  PostCard(post: _posts[i], siblings: _posts, trackSeen: false),
+              itemBuilder: (context, i) {
+                final post = _posts[i];
+                return PostCard(
+                  post: post,
+                  siblings: _posts,
+                  trackSeen: false,
+                  onDeleted: () => setState(
+                    () => _posts.removeWhere((p) => p.id == post.id),
+                  ),
+                );
+              },
             ),
     );
   }

@@ -249,4 +249,22 @@ void main() {
     expect(controller.didEnd, isTrue);
     expect(db.savedEnd, isTrue);
   });
+
+  test('removePost drops the post and caches the shortened feed', () async {
+    final db = _FakeDb();
+    final app = _FakeApp(db);
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      fetcher: ({cursor, required count}) async => _page(1, 3, '3', end: 1),
+    );
+
+    await controller.init();
+    expect(controller.posts.map((p) => p.id), ['1', '2', '3']);
+
+    controller.removePost('2');
+
+    expect(controller.posts.map((p) => p.id), ['1', '3']);
+    expect(db.savedPosts.map((p) => p.id), ['1', '3']);
+  });
 }

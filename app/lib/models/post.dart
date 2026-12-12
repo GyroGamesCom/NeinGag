@@ -54,6 +54,14 @@ class Post {
 
   String get timeAgo => relativeTime(creationTs);
 
+  /// Whether [me] created this post.
+  bool isOwnedBy(AppUser? me) {
+    final owner = creator;
+    if (me == null || owner == null) return false;
+    if (owner.userId.isNotEmpty && owner.userId == me.userId) return true;
+    return owner.accountId.isNotEmpty && owner.accountId == me.accountId;
+  }
+
   bool get hasVideo => videoUrl != null && videoUrl!.isNotEmpty;
   bool get hasImage => imageUrl != null && imageUrl!.isNotEmpty;
 

@@ -10,6 +10,7 @@ Future<String?> showCommentActionsSheet({
   required bool canReport,
   required bool canBlock,
   required bool canCopyText,
+  required bool canDelete,
   Future<bool>? followStatus,
 }) {
   return showModalBottomSheet<String>(
@@ -50,6 +51,20 @@ Future<String?> showCommentActionsSheet({
               leading: const Icon(Icons.block),
               title: const Text('Block user'),
               onTap: () => Navigator.pop(sheetContext, 'block'),
+            ),
+          if (canDelete)
+            ListTile(
+              leading: Icon(
+                Icons.delete_outline,
+                color: Theme.of(sheetContext).colorScheme.error,
+              ),
+              title: Text(
+                'Delete comment',
+                style: TextStyle(
+                  color: Theme.of(sheetContext).colorScheme.error,
+                ),
+              ),
+              onTap: () => Navigator.pop(sheetContext, 'delete'),
             ),
         ],
       ),

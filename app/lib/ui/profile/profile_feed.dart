@@ -184,7 +184,14 @@ class _ProfileFeedState extends State<ProfileFeed>
               ),
             );
           }
-          return PostCard(post: _posts[i], siblings: _posts, trackSeen: false);
+          final post = _posts[i];
+          return PostCard(
+            post: post,
+            siblings: _posts,
+            trackSeen: false,
+            onDeleted: () =>
+                setState(() => _posts.removeWhere((p) => p.id == post.id)),
+          );
         },
       ),
     );

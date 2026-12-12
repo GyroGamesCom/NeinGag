@@ -735,6 +735,7 @@ class _CommentsPageState extends State<CommentsPage> {
   }
 
   String _commentBody(Comment comment) {
+    if (comment.isDeleted) return '';
     if (comment.text.trim().isNotEmpty) return comment.text;
     if (comment.mediaText.trim().isNotEmpty) return comment.mediaText;
     return '';
@@ -905,6 +906,63 @@ class _CommentsPageState extends State<CommentsPage> {
     }
   }
 
+  Future<void> _deleteComment(Comment comment) async {
+    final app = context.read<AppState>();
+    if (!app.isLoggedIn) {
+      _showMessage('Log in to delete comments');
+      return;
+    }
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: 'Delete comment?',
+      message:
+          'This comment will be permanently deleted. This cannot be undone.',
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      await app.api.deleteComment(comment.id, postUrl: widget.post.url);
+      if (!mounted) return;
+      setState(() {
+        _commentVotes.remove(comment.id);
+        final hasReplies =
+            comment.childrenTotal > 0 || comment.replies.isNotEmpty;
+        if (hasReplies) {
+          // 9GAG keeps a deleted comment as a placeholder while its replies
+          // are still there, so the thread stays readable.
+          comment.isDeleted = true;
+        } else {
+          _removeCommentFromTree(_comments, comment.id);
+        }
+      });
+      // The cached vote is irrelevant once the comment is gone.
+      try {
+        await app.db.setCommentVote(comment.id, 0);
+      } catch (e) {
+        logError('Failed to clear deleted comment vote: $e');
+      }
+      _showMessage('Comment deleted');
+    } catch (e) {
+      if (mounted) _showMessage(e.toString());
+    }
+  }
+
+  /// Removes [commentId] from [comments] or one of its reply lists,
+  /// decrementing the parent's reply count on the way back up.
+  bool _removeCommentFromTree(List<Comment> comments, String commentId) {
+    for (var i = 0; i < comments.length; i++) {
+      final comment = comments[i];
+      if (comment.id == commentId) {
+        comments.removeAt(i);
+        return true;
+      }
+      if (_removeCommentFromTree(comment.replies, commentId)) {
+        if (comment.childrenTotal > 0) comment.childrenTotal -= 1;
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<void> _showCommentActions(Comment comment) async {
     FocusScope.of(context).unfocus();
     final app = context.read<AppState>();
@@ -930,6 +988,8 @@ class _CommentsPageState extends State<CommentsPage> {
         comment.user.accountId.isNotEmpty &&
         comment.user.accountId != ownAccountId;
     final canCopyText = _commentBody(comment).trim().isNotEmpty;
+    final canDelete =
+        app.isLoggedIn && !comment.isDeleted && comment.isOwnedBy(app.user);
 
     final action = await showCommentActionsSheet(
       context: context,
@@ -937,6 +997,7 @@ class _CommentsPageState extends State<CommentsPage> {
       canReport: canReport,
       canBlock: canBlock,
       canCopyText: canCopyText,
+      canDelete: canDelete,
       followStatus: followStatus,
     );
     if (action == null || !mounted) return;
@@ -955,6 +1016,8 @@ class _CommentsPageState extends State<CommentsPage> {
         await _reportComment(comment);
       case 'block':
         await _blockCommentUser(comment);
+      case 'delete':
+        await _deleteComment(comment);
     }
   }
 

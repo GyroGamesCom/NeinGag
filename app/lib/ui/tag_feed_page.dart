@@ -335,6 +335,7 @@ class _TagFeedViewState extends State<TagFeedView> {
               siblings: _controller.posts,
               onVote: _controller.vote,
               onBlocked: _controller.reloadBlocks,
+              onDeleted: () => _controller.removePost(post.id),
               trackSeen: false,
             );
           },

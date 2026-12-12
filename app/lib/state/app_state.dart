@@ -621,6 +621,17 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Permanently deletes [post] from the account and drops its local copies.
+  ///
+  /// The caller removes the card from whatever list is on screen; this method
+  /// only performs the server request and clears the post's saved data.
+  Future<void> deletePost(Post post) async {
+    if (!isLoggedIn) throw StateError('Log in to delete posts');
+    await api.deletePost(post.id);
+    await db.removeLocal(post.id);
+    notifyListeners();
+  }
+
   Future<void> blockUser(Post post) async {
     await blockUserAccount(post.creator?.accountId ?? '');
   }

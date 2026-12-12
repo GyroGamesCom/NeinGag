@@ -51,11 +51,7 @@ class CommentTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final me = context.read<AppState>().user;
-    final isMine =
-        me != null &&
-        ((comment.user.userId.isNotEmpty && comment.user.userId == me.userId) ||
-            (comment.user.accountId.isNotEmpty &&
-                comment.user.accountId == me.accountId));
+    final isMine = comment.isOwnedBy(me);
     if (hideOffensive &&
         comment.isOffensive &&
         !comment.offensiveRevealed &&
@@ -144,21 +140,21 @@ class CommentTile extends StatelessWidget {
                       ],
                     ],
                   ),
-                  if (bodyText.isNotEmpty)
-                    LinkText(
-                      bodyText,
-                      style: TextStyle(
-                        fontSize: depth == 0 ? 14 : 13,
-                        height: 1.3,
-                      ),
-                    )
-                  else if (comment.isDeleted)
-                    LinkText(
+                  if (comment.isDeleted)
+                    Text(
                       '[deleted]',
                       style: TextStyle(
                         fontSize: depth == 0 ? 14 : 13,
                         height: 1.3,
                         color: theme.colorScheme.outline,
+                      ),
+                    )
+                  else if (bodyText.isNotEmpty)
+                    LinkText(
+                      bodyText,
+                      style: TextStyle(
+                        fontSize: depth == 0 ? 14 : 13,
+                        height: 1.3,
                       ),
                     )
                   else if (!comment.hasMedia)
@@ -170,7 +166,7 @@ class CommentTile extends StatelessWidget {
                         color: theme.colorScheme.outline,
                       ),
                     ),
-                  if (comment.hasMedia)
+                  if (!comment.isDeleted && comment.hasMedia)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: CommentMediaThumbnail(comment: comment),

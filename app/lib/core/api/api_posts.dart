@@ -84,6 +84,15 @@ mixin ApiPosts on ApiBase {
     }
   }
 
+  /// Permanently deletes one of the signed-in user's posts.
+  ///
+  /// The original app issues `DELETE /v2/post?entryId=<post id>` through the
+  /// same signed API client as the other post calls.
+  Future<void> deletePost(String postId) async {
+    if (postId.isEmpty) throw ApiException('Post unavailable');
+    await _delete('post', {'entryId': postId});
+  }
+
   Future<void> blockUser(String accountId) async {
     await _post('user-block/accountId/$accountId', {});
   }

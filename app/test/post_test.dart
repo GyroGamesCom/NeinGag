@@ -17,4 +17,19 @@ void main() {
     expect(post.tags, ['funny', 'relationship']);
     expect(post.interests, ['relationship', 'memes']);
   });
+
+  test('recognises posts written by the signed-in account', () {
+    final post = Post.fromJson({
+      'id': 'abc',
+      'title': 'Mine',
+      'url': 'https://9gag.com/gag/abc',
+      'creator': {'userId': 'u_1', 'accountId': 'a_1', 'displayName': 'tester'},
+    });
+
+    expect(post.isOwnedBy(const AppUser(userId: 'u_1')), isTrue);
+    expect(post.isOwnedBy(const AppUser(accountId: 'a_1')), isTrue);
+    expect(post.isOwnedBy(const AppUser(accountId: 'a_2')), isFalse);
+    expect(post.isOwnedBy(null), isFalse);
+    expect(post.isOwnedBy(const AppUser(loginName: 'guest')), isFalse);
+  });
 }
