@@ -1,0 +1,38 @@
+#!/bin/sh
+# NeinGag: refuse to push any commit authored/committed by a different identity.
+expected_name="GyroGamesCom"
+expected_email="341072947+GyroGamesCom@users.noreply.github.com"
+zero="0000000000000000000000000000000000000000"
+
+fail() {
+  echo "ERROR: push blocked — NeinGag commits must use the GyroGamesCom identity." >&2
+  echo "       offending commit: $1" >&2
+  echo "       author:    $2 <$3>" >&2
+  echo "       committer: $4 <$5>" >&2
+  echo "       Rewrite the commit before pushing." >&2
+  exit 1
+}
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "$local_sha" ] && continue
+  [ "$local_sha" = "$zero" ] && continue
+
+  if [ "$remote_sha" = "$zero" ]; then
+    commits=$(git rev-list "$local_sha")
+  else
+    commits=$(git rev-list "$remote_sha..$local_sha")
+  fi
+
+  for c in $commits; do
+    an=$(git show -s --format='%an' "$c")
+    ae=$(git show -s --format='%ae' "$c")
+    cn=$(git show -s --format='%cn' "$c")
+    ce=$(git show -s --format='%ce' "$c")
+    if [ "$an" != "$expected_name" ] || [ "$ae" != "$expected_email" ] ||
+       [ "$cn" != "$expected_name" ] || [ "$ce" != "$expected_email" ]; then
+      fail "$c" "$an" "$ae" "$cn" "$ce"
+    fi
+  done
+done
+
+exit 0

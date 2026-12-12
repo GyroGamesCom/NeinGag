@@ -1,0 +1,20 @@
+#!/bin/sh
+# NeinGag: commits must be authored/committed by the GyroGamesCom account.
+expected_name="GyroGamesCom"
+expected_email="341072947+GyroGamesCom@users.noreply.github.com"
+
+check_ident() {
+  ident="$1"
+  name=$(printf '%s' "$ident" | sed 's/ <.*//')
+  email=$(printf '%s' "$ident" | sed -n 's/^[^<]*<\([^>]*\)>.*/\1/p')
+  if [ "$name" != "$expected_name" ] || [ "$email" != "$expected_email" ]; then
+    echo "ERROR: commits to NeinGag must use the GyroGamesCom identity." >&2
+    echo "       found: $name <$email>" >&2
+    echo "       run:   git config user.name \"$expected_name\"" >&2
+    echo "              git config user.email \"$expected_email\"" >&2
+    exit 1
+  fi
+}
+
+check_ident "$(git var GIT_AUTHOR_IDENT)"
+check_ident "$(git var GIT_COMMITTER_IDENT)"
