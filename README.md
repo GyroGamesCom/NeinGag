@@ -11,7 +11,11 @@
 
 Minimal, ad-free 9GAG feed client for Android and iOS, rebuilt as a Flutter app.
 
-🎬 **[Watch the 17-second promo video](promo/neingag-9gag-promo.mp4)**
+<p align="center">
+  <a href="promo/neingag-9gag-promo.mp4"><img src="promo/neingag-promo.gif" width="360" alt="NeinGag promo animation"></a>
+  <br>
+  <sub>🎬 <a href="promo/neingag-9gag-promo.mp4">Watch the promo video with sound</a></sub>
+</p>
 
 ## Highlights
 
