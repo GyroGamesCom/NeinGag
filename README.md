@@ -2,10 +2,29 @@
 
 A minimal, ad-free 9GAG feed client for Android and iOS rebuilt as a Flutter app.
 
+## Download & install
+
+Prebuilt binaries live in [`builds/`](builds/) — see
+[`builds/README.md`](builds/README.md) for full, step-by-step instructions.
+
+| Platform | Download | Requirements |
+| --- | --- | --- |
+| Android | [`NeinGag-1.0.0-universal.apk`](builds/android/NeinGag-1.0.0-universal.apk) (37 MB, all ARM devices) · [arm64-v8a](builds/android/NeinGag-1.0.0-arm64-v8a.apk) (20 MB) · [armeabi-v7a](builds/android/NeinGag-1.0.0-armeabi-v7a.apk) (18 MB) | Android 7.0+ |
+| iOS | [`NeinGag-1.0.0-unsigned.ipa`](builds/ios/NeinGag-1.0.0-unsigned.ipa) — sign with Sideloadly/AltStore/Xcode | iOS 15.0+ |
+
+**Android:** open the APK, allow "Install unknown apps" when asked, confirm.
+**iOS:** Apple does not allow unsigned apps, so the `.ipa` must be signed with
+your own Apple ID (Sideloadly, AltStore, or Xcode) — a free Apple ID signature
+lasts 7 days.
+
+Verify downloads with [`builds/SHA256SUMS.txt`](builds/SHA256SUMS.txt).
+The latest builds are also attached to [Releases](https://github.com/GyroGamesCom/NeinGag/releases).
+
 ## Repository layout
 
 ```
 app/           the Flutter client — see app/README.md for features, API notes and build instructions
+builds/        downloadable Android APKs and the unsigned iOS IPA
 design/        app icon sources
 ```
 

@@ -1,0 +1,71 @@
+name: Builds
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.8
+          cache: true
+
+      - name: Build APKs
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm,android-arm64
+          flutter build apk --release --split-per-abi
+
+      - name: Stage artifacts
+        working-directory: app
+        run: |
+          VERSION=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)
+          mkdir -p ../dist/android
+          cp build/app/outputs/flutter-apk/app-release.apk "../dist/android/NeinGag-$VERSION-universal.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "../dist/android/NeinGag-$VERSION-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "../dist/android/NeinGag-$VERSION-armeabi-v7a.apk"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/android/*.apk
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.8
+          cache: true
+
+      - name: Build unsigned IPA
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign
+          VERSION=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)
+          mkdir -p ../dist/ios /tmp/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app /tmp/ipa/Payload/
+          (cd /tmp/ipa && zip -qry "$OLDPWD/../dist/ios/NeinGag-$VERSION-unsigned.ipa" Payload)
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ios/*.ipa
