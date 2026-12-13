@@ -108,6 +108,7 @@ class AppDrawer extends StatelessWidget {
                     navigator.pop();
                   },
                 ),
+              const DrawerVersionLabel(),
             ],
           ),
         ),

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
+import '../../core/app_info.dart';
 import '../cat_logo.dart';
 
 /// Cat logo used as the drawer button, matching the root top bar. Use it for
@@ -183,6 +185,39 @@ class DrawerNavItem extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Muted app version line under the menu's bottom actions.
+///
+/// Stays empty until the platform reports the package info, and in hosts where
+/// the lookup is unavailable (tests, desktop without the plugin).
+class DrawerVersionLabel extends StatelessWidget {
+  const DrawerVersionLabel({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Center(
+        child: FutureBuilder<PackageInfo>(
+          future: appPackageInfo(),
+          builder: (context, snapshot) {
+            final info = snapshot.data;
+            if (info == null) return const SizedBox.shrink();
+            return Text(
+              formatAppVersion(info),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
+              ),
+            );
+          },
         ),
       ),
     );

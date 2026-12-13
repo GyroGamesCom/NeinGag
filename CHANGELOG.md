@@ -23,6 +23,8 @@ All notable changes to NeinGag are documented here. This project follows
   under the comment they answer, with their own expand/collapse controls. The
   **Nest sub-replies** setting is on by default and only changes how the thread
   is drawn; posting keeps 9GAG's two-level rules.
+- The app version (for example `Version 1.1.0 (2)`) is shown at the bottom of
+  the side menu, below **Log out**.
 
 ### Changed
 
