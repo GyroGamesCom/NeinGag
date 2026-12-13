@@ -11,6 +11,7 @@ Future<String?> showCommentActionsSheet({
   required bool canBlock,
   required bool canCopyText,
   required bool canDelete,
+  required bool canEdit,
   Future<bool>? followStatus,
 }) {
   return showModalBottomSheet<String>(
@@ -51,6 +52,12 @@ Future<String?> showCommentActionsSheet({
               leading: const Icon(Icons.block),
               title: const Text('Block user'),
               onTap: () => Navigator.pop(sheetContext, 'block'),
+            ),
+          if (canEdit)
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Edit comment'),
+              onTap: () => Navigator.pop(sheetContext, 'edit'),
             ),
           if (canDelete)
             ListTile(

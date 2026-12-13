@@ -113,6 +113,12 @@ class Comment {
   /// an `@name` mention so readers know who is being answered.
   String get replyParent => level > 1 && parent.isNotEmpty ? parent : id;
 
+  /// The parent id a delete-and-repost edit uses.
+  ///
+  /// A top-level comment is reposted as another top-level comment (empty
+  /// parent), while a reply keeps its original thread so it stays a reply.
+  String get repostParent => level > 1 && parent.isNotEmpty ? parent : '';
+
   /// The text a reply to this comment starts with.
   ///
   /// A reply to a subcomment joins the same flat list as its siblings, so it

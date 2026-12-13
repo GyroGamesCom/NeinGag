@@ -72,6 +72,11 @@ void main() {
     expect(subcomment.replyText('hello'), '@other hello');
     expect(subcomment.replyText('@other hello'), '@other hello');
     expect(subcomment.replyText('@Other hello'), '@Other hello');
+
+    // A delete-and-repost edit keeps the same level and thread.
+    expect(topLevel.repostParent, '');
+    expect(subcomment.repostParent, 'c_1');
+    expect(orphan.repostParent, '');
   });
 
   test('comment votes toggle between up, down and clear', () {

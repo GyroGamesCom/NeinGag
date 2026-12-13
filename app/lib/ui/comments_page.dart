@@ -9,12 +9,14 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
+import '../core/api/api_exception.dart';
 import '../core/log.dart';
 import '../models/api_models.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import 'comments/comment_actions_sheet.dart';
 import 'comments/comment_thread.dart';
+import 'comments/edit_comment_dialog.dart';
 import 'profile/profile_page.dart';
 import 'widgets.dart';
 
@@ -906,6 +908,94 @@ class _CommentsPageState extends State<CommentsPage> {
     }
   }
 
+  Future<void> _editComment(Comment comment) async {
+    final app = context.read<AppState>();
+    if (!app.isLoggedIn) {
+      _showMessage('Log in to edit comments');
+      return;
+    }
+    if (comment.hasMedia) {
+      _showMessage('Media comments cannot be edited');
+      return;
+    }
+    final current = _commentBody(comment).trim();
+    if (current.isEmpty) {
+      _showMessage('This comment has nothing to edit');
+      return;
+    }
+    final hasReplies = comment.childrenTotal > 0 || comment.replies.isNotEmpty;
+    final edited = await showEditCommentDialog(
+      context,
+      initialText: current,
+      hasReplies: hasReplies,
+    );
+    if (edited == null || !mounted) return;
+    if (edited == current) {
+      _showMessage('No changes');
+      return;
+    }
+
+    final parentId = comment.repostParent;
+    final text = comment.level > 1 ? comment.replyText(edited) : edited;
+    final follow = comment.followingThread;
+    try {
+      // Add the replacement first so a failed create leaves the original
+      // comment untouched.
+      final posted = await app.api.addComment(
+        widget.post,
+        text,
+        parent: parentId,
+        follow: follow,
+      );
+      if (posted == null || posted.id.isEmpty) {
+        throw ApiException('The edited comment could not be posted.');
+      }
+      try {
+        await app.api.deleteComment(comment.id, postUrl: widget.post.url);
+      } catch (e) {
+        // Never leave two visible copies when replacing the old comment
+        // failed. If this rollback also fails the error message below tells
+        // the user to remove the new copy.
+        try {
+          await app.api.deleteComment(posted.id, postUrl: widget.post.url);
+        } catch (rollbackError) {
+          logError('Failed to roll back edited comment copy: $rollbackError');
+        }
+        rethrow;
+      }
+      if (!mounted) return;
+      setState(() {
+        _commentVotes.remove(comment.id);
+        if (hasReplies) {
+          // The old thread stays as a deleted placeholder so its replies
+          // remain readable; the replacement sits right below it.
+          comment.isDeleted = true;
+          _insertCommentAfter(_comments, comment.id, posted);
+          if (parentId.isNotEmpty) {
+            final parent = _findComment(_comments, parentId);
+            if (parent != null) {
+              parent.childrenTotal += 1;
+              parent.repliesLoaded = true;
+              parent.collapsed = false;
+            }
+          }
+        } else {
+          _replaceCommentInTree(_comments, comment.id, posted);
+        }
+        _postedId = posted.id;
+      });
+      try {
+        await app.db.setCommentVote(comment.id, 0);
+      } catch (e) {
+        logError('Failed to clear edited comment vote: $e');
+      }
+      _showMessage('Comment edited');
+      _revealPostedComment();
+    } catch (e) {
+      if (mounted) _showMessage('Could not edit comment: $e');
+    }
+  }
+
   Future<void> _deleteComment(Comment comment) async {
     final app = context.read<AppState>();
     if (!app.isLoggedIn) {
@@ -963,6 +1053,44 @@ class _CommentsPageState extends State<CommentsPage> {
     return false;
   }
 
+  /// Replaces [commentId] in the loaded tree with [replacement].
+  bool _replaceCommentInTree(
+    List<Comment> comments,
+    String commentId,
+    Comment replacement,
+  ) {
+    for (var i = 0; i < comments.length; i++) {
+      final comment = comments[i];
+      if (comment.id == commentId) {
+        comments[i] = replacement;
+        return true;
+      }
+      if (_replaceCommentInTree(comment.replies, commentId, replacement)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Inserts [replacement] immediately after [commentId] in the loaded tree.
+  bool _insertCommentAfter(
+    List<Comment> comments,
+    String commentId,
+    Comment replacement,
+  ) {
+    for (var i = 0; i < comments.length; i++) {
+      final comment = comments[i];
+      if (comment.id == commentId) {
+        comments.insert(i + 1, replacement);
+        return true;
+      }
+      if (_insertCommentAfter(comment.replies, commentId, replacement)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<void> _showCommentActions(Comment comment) async {
     FocusScope.of(context).unfocus();
     final app = context.read<AppState>();
@@ -990,6 +1118,7 @@ class _CommentsPageState extends State<CommentsPage> {
     final canCopyText = _commentBody(comment).trim().isNotEmpty;
     final canDelete =
         app.isLoggedIn && !comment.isDeleted && comment.isOwnedBy(app.user);
+    final canEdit = canDelete && !comment.hasMedia && canCopyText;
 
     final action = await showCommentActionsSheet(
       context: context,
@@ -998,6 +1127,7 @@ class _CommentsPageState extends State<CommentsPage> {
       canBlock: canBlock,
       canCopyText: canCopyText,
       canDelete: canDelete,
+      canEdit: canEdit,
       followStatus: followStatus,
     );
     if (action == null || !mounted) return;
@@ -1016,6 +1146,8 @@ class _CommentsPageState extends State<CommentsPage> {
         await _reportComment(comment);
       case 'block':
         await _blockCommentUser(comment);
+      case 'edit':
+        await _editComment(comment);
       case 'delete':
         await _deleteComment(comment);
     }
