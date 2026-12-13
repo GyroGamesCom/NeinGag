@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
@@ -146,7 +147,22 @@ class _CreatePostPageState extends State<CreatePostPage> {
     if (discard == true && mounted) Navigator.of(context).pop();
   }
 
+  /// Guards against a second pick while the first is still running: on iOS
+  /// the plugin keeps the request open after the picker closes while it copies
+  /// the file, and a new request cancels it with `multiple_request`.
+  bool _pickingMedia = false;
+
   Future<void> _pickMedia({required bool video}) async {
+    if (_pickingMedia) return;
+    _pickingMedia = true;
+    try {
+      await _chooseAndPickMedia(video: video);
+    } finally {
+      _pickingMedia = false;
+    }
+  }
+
+  Future<void> _chooseAndPickMedia({required bool video}) async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       showDragHandle: true,
@@ -208,6 +224,9 @@ class _CreatePostPageState extends State<CreatePostPage> {
         _videoDuration = null;
         _uploadError = null;
       });
+    } on PlatformException catch (error) {
+      if (error.code == 'multiple_request') return;
+      _showMessage('Could not open the picker: ${error.message ?? error.code}');
     } catch (error) {
       _showMessage('Could not open the picker: $error');
     }

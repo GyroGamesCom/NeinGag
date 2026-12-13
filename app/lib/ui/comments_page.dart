@@ -96,6 +96,12 @@ class _CommentsPageState extends State<CommentsPage> {
 
   final _picker = ImagePicker();
   _CommentAttachment? _attachment;
+
+  /// True from the attach tap until the picked file is ready. On iOS the
+  /// plugin keeps the request open after the picker closes while it copies the
+  /// file (GIFs, videos and iCloud items can take seconds); a second pick in
+  /// that window cancels the first with a `multiple_request` error.
+  bool _pickingAttachment = false;
   bool _sending = false;
   bool _uploadingAttachment = false;
 
@@ -352,11 +358,20 @@ class _CommentsPageState extends State<CommentsPage> {
   }
 
   Future<void> _pickAttachment() async {
-    if (_sending) return;
+    if (_sending || _pickingAttachment) return;
     if (!context.read<AppState>().isLoggedIn) {
       _showMessage('Log in to attach media');
       return;
     }
+    setState(() => _pickingAttachment = true);
+    try {
+      await _chooseAndPickAttachment();
+    } finally {
+      if (mounted) setState(() => _pickingAttachment = false);
+    }
+  }
+
+  Future<void> _chooseAndPickAttachment() async {
     final choice = await showModalBottomSheet<_AttachmentChoice>(
       context: context,
       showDragHandle: true,
@@ -454,6 +469,10 @@ class _CommentsPageState extends State<CommentsPage> {
           isVideo: video,
         );
       });
+    } on PlatformException catch (error) {
+      // A superseded request is not a failure the user needs to hear about.
+      if (error.code == 'multiple_request') return;
+      _showMessage('Could not open the picker: ${error.message ?? error.code}');
     } catch (error) {
       _showMessage('Could not open the picker: $error');
     }
@@ -1275,8 +1294,15 @@ class _CommentsPageState extends State<CommentsPage> {
               children: [
                 IconButton(
                   tooltip: 'Add photo, GIF or video',
-                  onPressed: _sending ? null : _pickAttachment,
-                  icon: const Icon(Icons.image_outlined),
+                  onPressed: _sending || _pickingAttachment
+                      ? null
+                      : _pickAttachment,
+                  icon: _pickingAttachment
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.image_outlined),
                 ),
                 Expanded(
                   child: TextField(
