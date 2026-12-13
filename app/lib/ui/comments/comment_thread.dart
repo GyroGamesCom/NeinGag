@@ -5,8 +5,8 @@ import 'package:neingag/models/models.dart';
 import 'comment_tile.dart';
 
 /// A comment together with its (optionally expanded) replies. A vertical rail
-/// drops from the parent's avatar down along its replies to mark the
-/// hierarchy.
+/// drops from the parent's avatar down along its replies, and each reply joins
+/// it with a short horizontal branch to its own avatar.
 class CommentThread extends StatelessWidget {
   const CommentThread({
     super.key,
@@ -15,6 +15,7 @@ class CommentThread extends StatelessWidget {
     required this.hideOffensive,
     this.highlightCommentId,
     this.highlightKey,
+    this.connectorOverhang,
     required this.onOpenUser,
     required this.onToggleReplies,
     required this.onVote,
@@ -29,6 +30,11 @@ class CommentThread extends StatelessWidget {
   final bool hideOffensive;
   final String? highlightCommentId;
   final Key? highlightKey;
+
+  /// How far to the left of this row the parent thread's vertical rail sits.
+  /// Null for a top-level comment, which has no rail to join.
+  final double? connectorOverhang;
+
   final ValueChanged<AppUser> onOpenUser;
   final ValueChanged<CommentTreeNode> onToggleReplies;
   final void Function(Comment comment, int score) onVote;
@@ -57,24 +63,59 @@ class CommentThread extends StatelessWidget {
       onShowActions: onShowActions,
       onRevealOffensive: onRevealOffensive,
     );
-    if (!expanded) return tile;
 
-    // The rail hangs from the centre of this comment's avatar and runs down
-    // past all of its replies, so it is clear whose replies they are.
+    Widget content = tile;
+    if (expanded) {
+      // The rail hangs from the centre of this comment's avatar and runs down
+      // past all of its replies, so it is clear whose replies they are.
+      final avatarRadius = CommentTile.avatarRadius(depth);
+      final railX =
+          CommentTile.horizontalPadding + avatarRadius - _railWidth / 2;
+      final railTop = CommentTile.verticalPadding + avatarRadius * 2 + 4;
+      content = Stack(
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [tile, _replies(railX)],
+          ),
+          Positioned(
+            left: railX,
+            top: railTop,
+            bottom: 6,
+            width: _railWidth,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                  borderRadius: BorderRadius.circular(_railWidth),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    return _withParentConnector(context, content);
+  }
+
+  static const _railWidth = 2.0;
+
+  /// Draws the branch from the parent thread's vertical rail to this row's
+  /// avatar. It lives in this row's coordinate space, so it follows the row
+  /// exactly even when earlier siblings have different heights.
+  Widget _withParentConnector(BuildContext context, Widget child) {
+    final overhang = connectorOverhang;
+    if (overhang == null || overhang <= 0) return child;
     final avatarRadius = CommentTile.avatarRadius(depth);
-    final railX = CommentTile.horizontalPadding + avatarRadius - _railWidth / 2;
-    final railTop = CommentTile.verticalPadding + avatarRadius * 2 + 4;
+    final centerY = CommentTile.verticalPadding + avatarRadius;
     return Stack(
+      clipBehavior: Clip.none,
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [tile, _replies(railX)],
-        ),
         Positioned(
-          left: railX,
-          top: railTop,
-          bottom: 6,
-          width: _railWidth,
+          left: -overhang,
+          top: centerY - _railWidth / 2,
+          width: overhang + CommentTile.horizontalPadding + avatarRadius,
+          height: _railWidth,
           child: IgnorePointer(
             child: DecoratedBox(
               decoration: BoxDecoration(
@@ -84,28 +125,10 @@ class CommentThread extends StatelessWidget {
             ),
           ),
         ),
-        // Invisible hit target over the rail: a tap anywhere along the line
-        // collapses the whole thread.
-        Positioned(
-          left: railX + _railWidth / 2 - 10,
-          top: railTop,
-          bottom: 0,
-          width: 20,
-          child: Semantics(
-            button: true,
-            label: 'Collapse replies',
-            onTap: () => onToggleReplies(node),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onToggleReplies(node),
-            ),
-          ),
-        ),
+        child,
       ],
     );
   }
-
-  static const _railWidth = 2.0;
 
   /// Left edge of a reply's content, measured from the parent thread's left.
   /// Very deep threads stop indenting further so replies keep a usable width.
@@ -113,8 +136,10 @@ class CommentThread extends StatelessWidget {
 
   /// The replies of [node], indented to the right of the rail.
   Widget _replies(double railX) {
+    final indent = _replyIndent(railX);
+    final overhang = indent - railX - _railWidth / 2;
     return Padding(
-      padding: EdgeInsets.only(left: _replyIndent(railX)),
+      padding: EdgeInsets.only(left: indent),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -125,6 +150,7 @@ class CommentThread extends StatelessWidget {
               hideOffensive: hideOffensive,
               highlightCommentId: highlightCommentId,
               highlightKey: highlightKey,
+              connectorOverhang: overhang,
               onOpenUser: onOpenUser,
               onToggleReplies: onToggleReplies,
               onVote: onVote,

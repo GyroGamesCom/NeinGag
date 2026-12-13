@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:neingag/models/models.dart';
 import 'package:neingag/state/app_state.dart';
 import 'package:neingag/ui/comments/comment_thread.dart';
+import 'package:neingag/ui/comments/comment_tile.dart';
 import 'package:provider/provider.dart';
 
 class _FakeAppState extends AppState {
@@ -72,6 +73,15 @@ void main() {
     expect(find.text('root'), findsOneWidget);
     expect(find.text('first'), findsOneWidget);
     expect(find.text('@bob second'), findsOneWidget);
+
+    // Tapping the vertical rail itself must not collapse the thread.
+    final railX =
+        CommentTile.horizontalPadding + CommentTile.avatarRadius(0) - 1;
+    final secondRowY = tester.getTopLeft(find.text('@bob second')).dy;
+    await tester.tapAt(Offset(railX, secondRowY));
+    await tester.pump();
+    expect(find.text('@bob second'), findsOneWidget);
+    expect(find.text('Hide reply'), findsOneWidget);
 
     // The nested one-child row says "Hide reply"; the root says "Hide
     // replies". Tapping the nested control must only close that sub-thread.
