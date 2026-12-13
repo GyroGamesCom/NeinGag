@@ -395,18 +395,15 @@ class _PostDetailPageState extends State<PostDetailPage> {
                     bottom: false,
                     child: Padding(
                       padding: const EdgeInsets.only(left: 6, top: 6),
-                      child: Material(
-                        color: Colors.black45,
-                        shape: const CircleBorder(),
-                        clipBehavior: Clip.antiAlias,
-                        child: IconButton(
-                          onPressed: () => Navigator.of(context).maybePop(),
-                          icon: const Icon(
-                            Icons.arrow_back,
-                            color: Colors.white,
-                          ),
-                          tooltip: 'Back',
+                      child: IconButton(
+                        onPressed: () => Navigator.of(context).maybePop(),
+                        icon: Icon(
+                          Icons.arrow_back,
+                          color: _stage == _ViewerStage.comments
+                              ? theme.colorScheme.onSurface
+                              : Colors.white,
                         ),
+                        tooltip: 'Back',
                       ),
                     ),
                   ),
