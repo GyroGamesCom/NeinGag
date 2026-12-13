@@ -83,26 +83,7 @@ class CommentHistoryCard extends StatelessWidget {
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            if (comment.mediaUrl.isNotEmpty)
-                              CachedNetworkImage(
-                                cacheManager: AppImageCache.manager,
-                                imageUrl: comment.mediaUrl,
-                                fit: BoxFit.cover,
-                                placeholder: (_, __) => ColoredBox(
-                                  color:
-                                      theme.colorScheme.surfaceContainerHighest,
-                                ),
-                                errorWidget: (_, __, ___) => ColoredBox(
-                                  color:
-                                      theme.colorScheme.surfaceContainerHighest,
-                                  child: Icon(
-                                    Icons.broken_image_outlined,
-                                    color: theme.colorScheme.outline,
-                                  ),
-                                ),
-                              )
-                            else
-                              const ColoredBox(color: Colors.black),
+                            CommentMediaImage(comment: comment),
                             if (comment.hasVideo &&
                                 comment.mediaAnimatedUrl.isEmpty)
                               const Center(

@@ -21,10 +21,73 @@ void openCommentMedia(BuildContext context, Comment comment) {
   );
 }
 
+/// The picture attached to a comment, with GIF comments animated in place.
+///
+/// The still preview paints immediately; the animation is layered over it once
+/// it downloads, so GIF comments start playing as they scroll into view
+/// instead of waiting for a tap.
+class CommentMediaImage extends StatelessWidget {
+  const CommentMediaImage({
+    super.key,
+    required this.comment,
+    this.fit = BoxFit.cover,
+  });
+
+  final Comment comment;
+  final BoxFit fit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final preview = _preview(theme);
+    final animated = comment.mediaAnimatedUrl;
+    // Without a separate still, `mediaUrl` already points at the animation and
+    // the preview plays it.
+    if (animated.isEmpty || animated == comment.mediaUrl) return preview;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        preview,
+        CachedNetworkImage(
+          cacheManager: AppImageCache.manager,
+          imageUrl: animated,
+          fit: fit,
+          // The still preview is already on screen, so the animation can pop
+          // in as soon as its first frame is ready.
+          fadeInDuration: const Duration(milliseconds: 120),
+          placeholder: (_, __) => const SizedBox.shrink(),
+          errorWidget: (_, __, ___) => const SizedBox.shrink(),
+        ),
+      ],
+    );
+  }
+
+  Widget _preview(ThemeData theme) {
+    if (comment.mediaUrl.isEmpty) return const ColoredBox(color: Colors.black);
+    return CachedNetworkImage(
+      cacheManager: AppImageCache.manager,
+      imageUrl: comment.mediaUrl,
+      fit: fit,
+      placeholder: (_, __) =>
+          ColoredBox(color: theme.colorScheme.surfaceContainerHighest),
+      errorWidget: (_, __, ___) => ColoredBox(
+        color: theme.colorScheme.surfaceContainerHighest,
+        child: Center(
+          child: Icon(
+            Icons.broken_image_outlined,
+            color: theme.colorScheme.outline,
+            size: 28,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// A tappable preview of the image or video attached to a comment.
 ///
-/// Tapping opens [CommentMediaPage], where pictures can be pinched to zoom
-/// and videos play full screen.
+/// GIFs play inline. Tapping opens [CommentMediaPage], where pictures can be
+/// pinched to zoom and videos play full screen.
 class CommentMediaThumbnail extends StatelessWidget {
   const CommentMediaThumbnail({
     super.key,
@@ -40,7 +103,6 @@ class CommentMediaThumbnail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!comment.hasMedia) return const SizedBox.shrink();
-    final theme = Theme.of(context);
     final ratio = comment.mediaAspectRatio > 0
         ? comment.mediaAspectRatio.clamp(0.45, 2.6).toDouble()
         : 1.6;
@@ -62,27 +124,7 @@ class CommentMediaThumbnail extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (comment.mediaUrl.isNotEmpty)
-                    CachedNetworkImage(
-                      cacheManager: AppImageCache.manager,
-                      imageUrl: comment.mediaUrl,
-                      fit: BoxFit.cover,
-                      placeholder: (_, __) => ColoredBox(
-                        color: theme.colorScheme.surfaceContainerHighest,
-                      ),
-                      errorWidget: (_, __, ___) => ColoredBox(
-                        color: theme.colorScheme.surfaceContainerHighest,
-                        child: Center(
-                          child: Icon(
-                            Icons.broken_image_outlined,
-                            color: theme.colorScheme.outline,
-                            size: 28,
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    const ColoredBox(color: Colors.black),
+                  CommentMediaImage(comment: comment),
                   if (videoOnly)
                     const Center(
                       child: DecoratedBox(
