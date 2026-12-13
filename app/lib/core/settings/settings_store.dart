@@ -76,7 +76,9 @@ class SettingsStore extends ChangeNotifier {
   bool fullscreenOverlay = false;
 
   /// Swiping left on fullscreen media opens the next post in the viewer.
-  bool swipeNextPost = true;
+  /// Off by default: a horizontal drag is also how zoomed photos are panned,
+  /// so the gesture is opt-in.
+  bool swipeNextPost = false;
 
   /// Follow the comment thread when posting a comment or reply, matching the
   /// 9GAG "Follow thread on reply" setting (on by default there).
@@ -238,7 +240,7 @@ class SettingsStore extends ChangeNotifier {
     keepVideoPlaying = prefs.getBool(_kKeepVideoPlaying) ?? true;
     doubleTapFullscreen = prefs.getBool(_kDoubleTapFullscreen) ?? true;
     fullscreenOverlay = prefs.getBool(_kFullscreenOverlay) ?? false;
-    swipeNextPost = prefs.getBool(_kSwipeNextPost) ?? true;
+    swipeNextPost = prefs.getBool(_kSwipeNextPost) ?? false;
     followThreadOnReply = prefs.getBool(_kFollowThreadOnReply) ?? true;
     nestSubReplies = prefs.getBool(_kNestSubReplies) ?? true;
     pullToRefresh = prefs.getBool(_kPullToRefresh) ?? true;

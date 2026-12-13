@@ -55,6 +55,11 @@ class FullscreenMediaPage extends StatefulWidget {
 
 class _FullscreenMediaPageState extends State<FullscreenMediaPage>
     with SingleTickerProviderStateMixin {
+  /// Fullscreen photos open slightly enlarged so the picture feels edge to
+  /// edge. Anything beyond this scale is the user zooming in on the picture.
+  static const _photoRestingScale = 1.3;
+  static const _zoomTolerance = 0.02;
+
   final TransformationController _transform = TransformationController();
   late final AnimationController _zoomBack = AnimationController(
     vsync: this,
@@ -62,6 +67,10 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
   );
   Animation<Matrix4>? _zoomAnimation;
   bool _initialZoomApplied = false;
+
+  /// Set while the picture is zoomed in beyond [_restingScale]. A left swipe
+  /// then belongs to panning the picture, not to changing the post.
+  bool _swipeBlockedByZoom = false;
   GlobalKey<GagVideoPlayerState> _videoKey = GlobalKey<GagVideoPlayerState>();
   late int _index;
   late final int _startIndex;
@@ -72,6 +81,14 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
 
   bool get _hasNext => _index < widget.posts.length - 1;
 
+  /// The scale the current post rests at: photos open at
+  /// [_photoRestingScale], videos are never transformed.
+  double get _restingScale =>
+      (_post?.hasImage ?? false) ? _photoRestingScale : 1.0;
+
+  bool get _isZoomedIn =>
+      _transform.value.getMaxScaleOnAxis() > _restingScale + _zoomTolerance;
+
   @override
   void initState() {
     super.initState();
@@ -79,6 +96,7 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
         ? 0
         : widget.initialIndex.clamp(0, widget.posts.length - 1);
     _startIndex = _index;
+    _transform.addListener(_onTransformChanged);
     _zoomBack.addListener(() {
       final animation = _zoomAnimation;
       if (animation != null) _transform.value = animation.value;
@@ -88,9 +106,18 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
 
   @override
   void dispose() {
+    _transform.removeListener(_onTransformChanged);
     _zoomBack.dispose();
     _transform.dispose();
     super.dispose();
+  }
+
+  /// Keeps the swipe gate in sync with pinch zooming. The transform changes
+  /// on every pan as well, so only a change of the zoomed-in state rebuilds.
+  void _onTransformChanged() {
+    final blocked = _isZoomedIn;
+    if (blocked == _swipeBlockedByZoom) return;
+    setState(() => _swipeBlockedByZoom = blocked);
   }
 
   void _applyInitialZoom() {
@@ -101,7 +128,7 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
     final size = MediaQuery.sizeOf(context);
     if (size.isEmpty) return;
     _initialZoomApplied = true;
-    const scale = 1.3;
+    const scale = _photoRestingScale;
     final dx = -(size.width * (scale - 1)) / 2;
     final dy = -(size.height * (scale - 1)) / 2;
     _transform.value = Matrix4.identity()
@@ -112,7 +139,7 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
   }
 
   void _nextPost() {
-    if (!_hasNext) return;
+    if (!_hasNext || _isZoomedIn) return;
     // The previous post's video may share its live controller with a feed
     // card, so stop it explicitly before showing the next post.
     _videoKey.currentState?.pause();
@@ -120,6 +147,7 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
       _index++;
       _videoKey = GlobalKey<GagVideoPlayerState>();
       _initialZoomApplied = false;
+      _swipeBlockedByZoom = false;
       _transform.value = Matrix4.identity();
     });
     widget.onIndexChanged?.call(_index);
@@ -154,7 +182,12 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
         backgroundColor: Colors.black,
         body: HorizontalSwipeDetector(
           direction: SwipeDirection.left,
-          enabled: settings.swipeNextPost && post != null && _hasNext,
+          enabled:
+              settings.swipeNextPost &&
+              post != null &&
+              _hasNext &&
+              !_swipeBlockedByZoom,
+          ignoreLeftEdge: 24,
           ignoreBottomHeight: post?.hasVideo == true ? 120 : 0,
           onSwipe: _nextPost,
           child: Stack(

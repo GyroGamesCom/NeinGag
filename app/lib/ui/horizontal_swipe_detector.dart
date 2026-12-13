@@ -40,7 +40,9 @@ class HorizontalSwipeDetector extends StatefulWidget {
 }
 
 class _HorizontalSwipeDetectorState extends State<HorizontalSwipeDetector> {
-  static const _minDistance = 80.0;
+  /// A deliberate horizontal drag. 56 dp is about 14% of a phone's width: a
+  /// quick flick clears it, while an accidental diagonal pan usually does not.
+  static const _minDistance = 56.0;
   static const _verticalBias = 1.3;
 
   int? _pointer;
@@ -49,7 +51,8 @@ class _HorizontalSwipeDetectorState extends State<HorizontalSwipeDetector> {
 
   void _onPointerDown(PointerDownEvent event) {
     if (!widget.enabled) return;
-    // A second finger means a pinch/zoom; leave that gesture alone.
+    // A second finger means a pinch/zoom; leave that gesture alone. Clearing
+    // the tracked pointer also ensures the swipe never fires at its end.
     if (_pointer != null) {
       _pointer = null;
       return;
@@ -78,6 +81,7 @@ class _HorizontalSwipeDetectorState extends State<HorizontalSwipeDetector> {
   void _onPointerUp(PointerUpEvent event) {
     if (event.pointer != _pointer) return;
     _pointer = null;
+    if (!widget.enabled) return;
     if (_dx.abs() < _minDistance) return;
     if (_dx.abs() < _dy.abs() * _verticalBias) return;
     final matches = switch (widget.direction) {

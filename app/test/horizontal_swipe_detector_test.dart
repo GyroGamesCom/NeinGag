@@ -62,6 +62,24 @@ void main() {
     expect(rights, 0);
   });
 
+  testWidgets('fires on a deliberate short swipe', (tester) async {
+    var count = 0;
+    await tester.pumpWidget(build(onSwipe: () => count++));
+
+    await tester.dragFrom(center(tester), const Offset(-60, 0));
+
+    expect(count, 1);
+  });
+
+  testWidgets('ignores swipes that are too short', (tester) async {
+    var count = 0;
+    await tester.pumpWidget(build(onSwipe: () => count++));
+
+    await tester.dragFrom(center(tester), const Offset(-20, 0));
+
+    expect(count, 0);
+  });
+
   testWidgets('ignores mostly vertical drags', (tester) async {
     var count = 0;
     await tester.pumpWidget(build(onSwipe: () => count++));
@@ -79,6 +97,43 @@ void main() {
     await tester.dragFrom(center(tester), const Offset(-140, 0));
 
     expect(count, 0);
+  });
+
+  testWidgets('fires once for each of several swipes in a row', (
+    tester,
+  ) async {
+    var count = 0;
+    await tester.pumpWidget(build(onSwipe: () => count++));
+
+    for (var i = 0; i < 3; i++) {
+      await tester.dragFrom(center(tester), const Offset(-140, 0));
+    }
+
+    expect(count, 3);
+  });
+
+  testWidgets('a pinch does not swipe and does not break the next swipe', (
+    tester,
+  ) async {
+    var count = 0;
+    await tester.pumpWidget(build(onSwipe: () => count++));
+
+    final first = await tester.startGesture(
+      center(tester) - const Offset(40, 0),
+    );
+    final second = await tester.startGesture(
+      center(tester) + const Offset(40, 0),
+    );
+    await first.moveBy(const Offset(-120, 0));
+    await second.moveBy(const Offset(120, 0));
+    await first.up();
+    await second.up();
+
+    expect(count, 0);
+
+    await tester.dragFrom(center(tester), const Offset(-140, 0));
+
+    expect(count, 1);
   });
 
   testWidgets('ignores swipes that start in the bottom controls', (

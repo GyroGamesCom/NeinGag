@@ -26,6 +26,8 @@ All notable changes to NeinGag are documented here. This project follows
 
 ### Changed
 
+- **Swipe for next post** is now off by default. It can still be enabled in
+  Settings → Media.
 - The Interests panel now matches the redesigned side menu: cat-logo header,
   uppercase section labels, icon-badge rows and a highlighted active interest,
   with **Add interest** pinned above the bottom edge.
@@ -34,6 +36,11 @@ All notable changes to NeinGag are documented here. This project follows
 
 ### Fixed
 
+- Swiping left in the fullscreen viewer no longer skips to the next post while
+  a photo is zoomed in; the drag pans the picture instead.
+- Swipe for next post keeps working for every post in a row instead of only
+  the first one, and short quick flicks (down to about 56 dp) are recognised
+  instead of being ignored.
 - The Interests screen now uses the cat logo as its menu button instead of the
   default hamburger icon, matching the rest of the app.
 - Replying to a subcomment now stays in the same two-level thread as the

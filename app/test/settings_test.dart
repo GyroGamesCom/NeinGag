@@ -217,16 +217,16 @@ void main() {
     expect(settings.blockedTags, {'politics', 'funny'});
   });
 
-  test('swipe-for-next-post is on by default and persists', () async {
+  test('swipe-for-next-post is off by default and persists', () async {
     SharedPreferences.setMockInitialValues({});
     final settings = SettingsStore();
     await settings.load();
-    expect(settings.swipeNextPost, isTrue);
+    expect(settings.swipeNextPost, isFalse);
 
-    await settings.setSwipeNextPost(false);
+    await settings.setSwipeNextPost(true);
     final reloaded = SettingsStore();
     await reloaded.load();
-    expect(reloaded.swipeNextPost, isFalse);
+    expect(reloaded.swipeNextPost, isTrue);
   });
 
   test('follow-thread-on-reply is on by default and persists', () async {
