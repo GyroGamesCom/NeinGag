@@ -8,6 +8,9 @@ All notable changes to NeinGag are documented here. This project follows
 
 ### Added
 
+- Download comment and reply attachments from the `···` menu: photos, GIFs
+  and video comments are saved to the NeinGag gallery album like post media.
+  Animated comments keep their original GIF file.
 - Custom interests in the Interests panel: add your own tag (for example
   `GTA6`), pin it, and remove it again. Custom entries persist locally and load
   posts from the matching 9GAG tag.

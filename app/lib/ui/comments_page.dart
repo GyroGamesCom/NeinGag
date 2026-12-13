@@ -11,6 +11,7 @@ import 'package:video_player/video_player.dart';
 
 import '../core/api/api_exception.dart';
 import '../core/log.dart';
+import '../core/media_download.dart';
 import '../models/api_models.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
@@ -882,6 +883,27 @@ class _CommentsPageState extends State<CommentsPage> {
     }
   }
 
+  /// Saves the image, GIF or video attached to [comment] to the gallery,
+  /// exactly like the download action in the post menu.
+  Future<void> _downloadCommentMedia(Comment comment) async {
+    final url = comment.downloadableMediaUrl;
+    if (url.isEmpty) {
+      _showMessage('No media to download');
+      return;
+    }
+    try {
+      await saveMediaToGallery(
+        url: url,
+        name: comment.id,
+        isVideo: comment.downloadableMediaIsVideo,
+      );
+      _showMessage('Saved to gallery');
+    } catch (e) {
+      logError('Failed to download comment media: $e');
+      _showMessage('Download failed: $e');
+    }
+  }
+
   Future<void> _followThread(Comment comment, bool follow) async {
     final app = context.read<AppState>();
     if (!app.isLoggedIn) {
@@ -1225,6 +1247,8 @@ class _CommentsPageState extends State<CommentsPage> {
         await _copyCommentLink(comment);
       case 'copy-text':
         await _copyCommentText(comment);
+      case 'download':
+        await _downloadCommentMedia(comment);
       case 'follow':
         await _followThread(comment, true);
       case 'unfollow':

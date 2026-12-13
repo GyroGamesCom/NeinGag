@@ -35,6 +35,12 @@ class Comment {
   /// Animated GIF version of a media comment, when the API provides one.
   final String mediaAnimatedUrl;
 
+  /// The original GIF file of an animated comment, when the API offers one.
+  ///
+  /// [mediaAnimatedUrl] prefers the smaller animated webp for playback, while
+  /// downloads use the GIF so it keeps animating in every gallery app.
+  final String mediaGifUrl;
+
   /// MP4 version of a video comment. GIF comments can also carry one, but the
   /// animated GIF remains the preferred source for those.
   final String mediaVideoUrl;
@@ -89,6 +95,7 @@ class Comment {
     required this.mediaUrl,
     this.mediaFullUrl = '',
     this.mediaAnimatedUrl = '',
+    this.mediaGifUrl = '',
     this.mediaVideoUrl = '',
     this.mediaAspectRatio = 0,
     required this.threadId,
@@ -120,6 +127,25 @@ class Comment {
   bool get hasMedia => mediaUrl.isNotEmpty || mediaVideoUrl.isNotEmpty;
 
   bool get hasVideo => mediaVideoUrl.isNotEmpty;
+
+  /// The best attachment URL for saving this comment to the gallery.
+  ///
+  /// Animated comments keep their original GIF when the API offers one; the
+  /// animated image, the MP4 and the largest still are the fallbacks, in that
+  /// order. Returns an empty string when the comment has no media.
+  String get downloadableMediaUrl {
+    if (mediaGifUrl.isNotEmpty) return mediaGifUrl;
+    if (mediaAnimatedUrl.isNotEmpty) return mediaAnimatedUrl;
+    if (mediaVideoUrl.isNotEmpty) return mediaVideoUrl;
+    if (mediaFullUrl.isNotEmpty) return mediaFullUrl;
+    return mediaUrl;
+  }
+
+  /// Whether [downloadableMediaUrl] has to be saved through the video path.
+  bool get downloadableMediaIsVideo =>
+      mediaGifUrl.isEmpty &&
+      mediaAnimatedUrl.isEmpty &&
+      mediaVideoUrl.isNotEmpty;
 
   bool get isOffensive => offensiveLevel > 0;
 
@@ -212,6 +238,7 @@ class Comment {
       mediaUrl: media.preview,
       mediaFullUrl: media.full,
       mediaAnimatedUrl: media.animated,
+      mediaGifUrl: media.gif,
       mediaVideoUrl: media.video,
       mediaAspectRatio: media.aspectRatio,
       threadId: json['threadId']?.toString() ?? '',
@@ -289,6 +316,7 @@ class Comment {
     final preview = _imageUrl(image);
     final large = _imageUrl(imageXLarge);
     final animatedUrl = _imageUrl(animated);
+    final gifUrl = _gifUrl(animated);
     final videoUrl = _videoUrl(video);
     final videoPoster = _posterUrl(video);
     final ratio =
@@ -308,6 +336,7 @@ class Comment {
           : videoPoster,
       full: large.isNotEmpty ? large : preview,
       animated: animatedUrl,
+      gif: gifUrl,
       video: videoUrl,
       aspectRatio: ratio,
     );
@@ -319,6 +348,15 @@ class Comment {
     if (webp is String && webp.isNotEmpty) return webp;
     final url = image['url'];
     return url is String ? url : '';
+  }
+
+  /// The animated media's original GIF, ignoring webp and video variants.
+  static String _gifUrl(Map? animated) {
+    if (animated == null) return '';
+    final url = animated['url'];
+    if (url is! String || url.isEmpty) return '';
+    final path = Uri.tryParse(url)?.path.toLowerCase() ?? url.toLowerCase();
+    return path.endsWith('.gif') ? url : '';
   }
 
   /// A video's still is exposed as `webpUrl`; its `url` is the MP4 itself and
@@ -351,6 +389,7 @@ class _CommentMedia {
     this.preview = '',
     this.full = '',
     this.animated = '',
+    this.gif = '',
     this.video = '',
     this.aspectRatio = 0,
   });
@@ -358,11 +397,16 @@ class _CommentMedia {
   final String preview;
   final String full;
   final String animated;
+  final String gif;
   final String video;
   final double aspectRatio;
 
   bool get isEmpty =>
-      preview.isEmpty && full.isEmpty && animated.isEmpty && video.isEmpty;
+      preview.isEmpty &&
+      full.isEmpty &&
+      animated.isEmpty &&
+      gif.isEmpty &&
+      video.isEmpty;
 }
 
 /// A comment made by a profile owner, together with the post it belongs to.

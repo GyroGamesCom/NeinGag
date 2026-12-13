@@ -40,6 +40,12 @@ Future<String?> showCommentActionsSheet({
                 ? () => Navigator.pop(sheetContext, 'copy-text')
                 : null,
           ),
+          if (!comment.isDeleted && comment.hasMedia)
+            ListTile(
+              leading: const Icon(Icons.download_outlined),
+              title: const Text('Download media'),
+              onTap: () => Navigator.pop(sheetContext, 'download'),
+            ),
           _FollowThreadTile(comment: comment, status: followStatus),
           if (canReport)
             ListTile(

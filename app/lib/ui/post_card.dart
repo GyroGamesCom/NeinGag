@@ -1,15 +1,13 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:dio/dio.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:gal/gal.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
 import '../core/image_cache.dart';
+import '../core/media_download.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import 'fullscreen_media_page.dart';
@@ -127,22 +125,7 @@ class _PostCardState extends State<PostCard> {
     }
     try {
       final isVideo = post.videoUrl != null && post.videoUrl!.isNotEmpty;
-      if (isVideo) {
-        final dir = await getTemporaryDirectory();
-        final path = '${dir.path}/${post.id}.mp4';
-        await Dio().download(mediaUrl, path);
-        await Gal.putVideo(path, album: 'NeinGag');
-      } else {
-        final res = await Dio().get<List<int>>(
-          mediaUrl,
-          options: Options(responseType: ResponseType.bytes),
-        );
-        await Gal.putImageBytes(
-          Uint8List.fromList(res.data!),
-          album: 'NeinGag',
-          name: post.id,
-        );
-      }
+      await saveMediaToGallery(url: mediaUrl, name: post.id, isVideo: isVideo);
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('Saved to gallery')));

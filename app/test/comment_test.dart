@@ -205,6 +205,84 @@ void main() {
     expect(comment.mediaAspectRatio, closeTo(640 / 360, 0.0001));
   });
 
+  test('downloads the original GIF of an animated comment', () {
+    final comment = Comment.fromJson({
+      'commentId': 'c_gif',
+      'text': '',
+      'attachments': [
+        {
+          'type': 'userMedia',
+          'data': {
+            'type': 'ANIMATED',
+            'image': {
+              'url': 'https://example.com/still.jpg',
+              'webpUrl': 'https://example.com/still.webp',
+            },
+            'animated': {
+              'url': 'https://example.com/animated.gif',
+              'webpUrl': 'https://example.com/animated.webp',
+            },
+          },
+        },
+      ],
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+
+    // Playback keeps using the smaller animated webp, the download takes the
+    // GIF so it animates in every gallery app.
+    expect(comment.mediaAnimatedUrl, 'https://example.com/animated.webp');
+    expect(comment.mediaGifUrl, 'https://example.com/animated.gif');
+    expect(comment.downloadableMediaUrl, 'https://example.com/animated.gif');
+    expect(comment.downloadableMediaIsVideo, isFalse);
+  });
+
+  test('downloads the largest still of an image comment', () {
+    final comment = Comment.fromJson({
+      'commentId': 'c_still',
+      'text': '',
+      'attachments': [
+        {
+          'type': 'userMedia',
+          'data': {
+            'type': 'STATIC',
+            'image': {
+              'url': 'https://example.com/still.jpg',
+              'webpUrl': 'https://example.com/still.webp',
+            },
+            'imageXLarge': {'url': 'https://example.com/large.jpg'},
+          },
+        },
+      ],
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+
+    expect(comment.downloadableMediaUrl, 'https://example.com/large.jpg');
+    expect(comment.downloadableMediaIsVideo, isFalse);
+  });
+
+  test('downloads the MP4 of a video comment', () {
+    final comment = Comment.fromJson({
+      'commentId': 'c_clip',
+      'text': '',
+      'attachments': [
+        {
+          'type': 'userMedia',
+          'data': {
+            'type': 'VIDEO',
+            'video': {
+              'url': 'https://example.com/clip.mp4',
+              'webpUrl': 'https://example.com/poster.webp',
+            },
+          },
+        },
+      ],
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+
+    expect(comment.downloadableMediaUrl, 'https://example.com/clip.mp4');
+    expect(comment.downloadableMediaIsVideo, isTrue);
+  });
+
   test('parses a video comment with its poster frame', () {
     final comment = Comment.fromJson({
       'commentId': 'c_video',
