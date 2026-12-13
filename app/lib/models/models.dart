@@ -4,6 +4,7 @@ library;
 
 export 'auth_session.dart';
 export 'comment.dart';
+export 'comment_tree.dart';
 export 'notification.dart';
 export 'post.dart';
 export 'user.dart';

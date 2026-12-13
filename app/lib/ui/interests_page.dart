@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../core/settings.dart';
 import '../state/app_state.dart';
+import 'shell/drawer_widgets.dart';
 import 'tag_feed_page.dart';
 
 const _interests = [
@@ -146,7 +147,7 @@ class _InterestsPageState extends State<InterestsPage> {
             if (mounted) _scaffoldKey.currentState?.openDrawer();
           });
         }
-        final menu = _InterestsMenu(
+        final menu = InterestsMenu(
           selected: _selected,
           pinned: app.settings.pinnedInterests,
           custom: app.settings.customInterests,
@@ -158,12 +159,18 @@ class _InterestsPageState extends State<InterestsPage> {
         );
         return Scaffold(
           key: _scaffoldKey,
-          appBar: AppBar(title: Text(wide ? 'Interests' : '#$_selected')),
+          appBar: AppBar(
+            // The cat logo is the menu button on the narrow layout, matching
+            // the root top bar. The wide layout has no drawer; its list panel
+            // carries the brand row instead.
+            leading: wide ? null : const CatMenuButton(),
+            title: Text(wide ? 'Interests' : '#$_selected'),
+          ),
           drawer: wide ? null : Drawer(child: menu),
           body: wide
               ? Row(
                   children: [
-                    SizedBox(width: 250, child: menu),
+                    SizedBox(width: 280, child: menu),
                     const VerticalDivider(width: 1),
                     Expanded(child: _content(app)),
                   ],
@@ -228,8 +235,12 @@ class _InterestsPageState extends State<InterestsPage> {
   }
 }
 
-class _InterestsMenu extends StatelessWidget {
-  const _InterestsMenu({
+/// The scrollable list inside the Interests drawer. It deliberately reuses
+/// the side menu's brand row, section labels and icon-badge rows so both
+/// panels look like one family.
+class InterestsMenu extends StatelessWidget {
+  const InterestsMenu({
+    super.key,
     required this.selected,
     required this.pinned,
     required this.custom,
@@ -267,6 +278,7 @@ class _InterestsMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     // Skip custom entries that duplicate a built-in interest, so an older
     // saved list cannot render the same row twice.
     final customTags = [
@@ -281,74 +293,65 @@ class _InterestsMenu extends StatelessWidget {
     final all = [..._interests, ...customTags];
     final pinnedList = all.where(_isPinned).toList();
     final unpinnedList = all.where((tag) => !_isPinned(tag)).toList();
-    return ListView(
-      padding: EdgeInsets.zero,
-      children: [
-        DrawerHeader(
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primaryContainer,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              Text(
-                'Interests',
-                style: Theme.of(context).textTheme.headlineSmall
-                    ?.copyWith(fontWeight: FontWeight.w800),
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const DrawerBrand(title: 'Interests'),
+            Expanded(
+              child: ListView(
+                padding: EdgeInsets.zero,
+                children: [
+                  DrawerNavItem(
+                    icon: Icons.home_outlined,
+                    label: 'Home',
+                    onTap: onHome,
+                  ),
+                  const SizedBox(height: 12),
+                  Divider(color: scheme.outlineVariant),
+                  const SizedBox(height: 8),
+                  if (pinnedList.isNotEmpty) ...[
+                    const DrawerSectionLabel('Pinned'),
+                    for (final tag in pinnedList)
+                      _InterestTile(
+                        tag: tag,
+                        selected: tag == selected,
+                        pinned: true,
+                        onTap: () => onSelect(tag),
+                        onPin: () => onPin(tag),
+                        onRemove: _isCustom(tag) ? () => onRemove(tag) : null,
+                      ),
+                    const SizedBox(height: 8),
+                  ],
+                  if (unpinnedList.isNotEmpty) ...[
+                    const DrawerSectionLabel('All interests'),
+                    for (final tag in unpinnedList)
+                      _InterestTile(
+                        tag: tag,
+                        selected: tag == selected,
+                        pinned: false,
+                        onTap: () => onSelect(tag),
+                        onPin: () => onPin(tag),
+                        onRemove: _isCustom(tag) ? () => onRemove(tag) : null,
+                      ),
+                  ],
+                  const SizedBox(height: 8),
+                ],
               ),
-              const SizedBox(height: 4),
-              Text(
-                'Long-press or tap the pin to move an interest into Pinned.',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(context).colorScheme.onPrimaryContainer
-                      .withValues(alpha: 0.75),
-                ),
-              ),
-            ],
-          ),
-        ),
-        ListTile(
-          leading: const Icon(Icons.home_outlined),
-          title: const Text('Home'),
-          onTap: onHome,
-        ),
-        ListTile(
-          dense: true,
-          leading: const Icon(Icons.add_circle_outline_rounded, size: 20),
-          title: const Text('Add interest'),
-          subtitle: const Text('e.g. GTA6'),
-          onTap: onAdd,
-        ),
-        const Divider(height: 1),
-        if (pinnedList.isNotEmpty) ...[
-          const _SectionLabel('Pinned'),
-          for (final tag in pinnedList)
-            _InterestTile(
-              tag: tag,
-              selected: tag == selected,
-              pinned: true,
-              onTap: () => onSelect(tag),
-              onPin: () => onPin(tag),
-              onRemove: _isCustom(tag) ? () => onRemove(tag) : null,
             ),
-          const Divider(height: 1),
-        ],
-        if (unpinnedList.isNotEmpty) ...[
-          const _SectionLabel('All interests'),
-          for (final tag in unpinnedList)
-            _InterestTile(
-              tag: tag,
-              selected: tag == selected,
-              pinned: false,
-              onTap: () => onSelect(tag),
-              onPin: () => onPin(tag),
-              onRemove: _isCustom(tag) ? () => onRemove(tag) : null,
+            Divider(color: scheme.outlineVariant),
+            const SizedBox(height: 6),
+            DrawerNavItem(
+              icon: Icons.add_circle_outline_rounded,
+              label: 'Add interest',
+              subtitle: 'e.g. GTA6',
+              onTap: onAdd,
             ),
-        ],
-        const SizedBox(height: 12),
-      ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -374,34 +377,62 @@ class _InterestTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      dense: true,
+    final scheme = Theme.of(context).colorScheme;
+    final remove = onRemove;
+    return DrawerNavItem(
+      icon: _interestIcons[tag] ?? Icons.tag,
+      label: tag,
       selected: selected,
-      leading: Icon(_interestIcons[tag] ?? Icons.tag, size: 20),
-      title: Text(tag, maxLines: 1, overflow: TextOverflow.ellipsis),
+      onTap: onTap,
+      onLongPress: onPin,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(
-            onPressed: onPin,
+          _InterestAction(
+            icon: pinned ? Icons.push_pin : Icons.push_pin_outlined,
             tooltip: pinned ? 'Unpin' : 'Pin',
-            visualDensity: VisualDensity.compact,
-            icon: Icon(
-              pinned ? Icons.push_pin : Icons.push_pin_outlined,
-              size: 18,
-            ),
+            color: pinned ? scheme.primary : scheme.onSurfaceVariant,
+            onPressed: onPin,
           ),
-          if (onRemove != null)
-            IconButton(
-              onPressed: onRemove,
+          if (remove != null)
+            _InterestAction(
+              icon: Icons.delete_outline_rounded,
               tooltip: 'Remove interest',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.delete_outline_rounded, size: 18),
+              color: scheme.onSurfaceVariant,
+              onPressed: remove,
             ),
         ],
       ),
-      onTap: onTap,
-      onLongPress: onPin,
+    );
+  }
+}
+
+/// Compact trailing button for a pin or a delete action inside an interest
+/// row, sized so two of them leave enough room for the interest name.
+class _InterestAction extends StatelessWidget {
+  const _InterestAction({
+    required this.icon,
+    required this.tooltip,
+    required this.color,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final Color color;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      onPressed: onPressed,
+      tooltip: tooltip,
+      iconSize: 17,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+      visualDensity: VisualDensity.compact,
+      color: color,
+      icon: Icon(icon),
     );
   }
 }
@@ -461,27 +492,6 @@ class _AddInterestDialogState extends State<_AddInterestDialog> {
         ),
         FilledButton(onPressed: _submit, child: const Text('Add')),
       ],
-    );
-  }
-}
-
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-      child: Text(
-        text,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: Theme.of(context).colorScheme.outline,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.6,
-        ),
-      ),
     );
   }
 }

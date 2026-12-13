@@ -330,6 +330,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setNestSubReplies(bool value) async {
+    await settings.setNestSubReplies(value);
+    notifyListeners();
+  }
+
   Future<void> setPullToRefresh(bool value) async {
     await settings.setPullToRefresh(value);
     notifyListeners();

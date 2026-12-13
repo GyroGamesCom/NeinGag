@@ -19,17 +19,28 @@ All notable changes to NeinGag are documented here. This project follows
   bar driven by the account's unread count.
 - Notification taps open the notified comment inside NeinGag and scroll to it,
   including replies that are not on the first comment page.
+- Simulated sub-reply nesting: replies that start with an `@name` are grouped
+  under the comment they answer, with their own expand/collapse controls. The
+  **Nest sub-replies** setting is on by default and only changes how the thread
+  is drawn; posting keeps 9GAG's two-level rules.
 
 ### Changed
 
+- The Interests panel now matches the redesigned side menu: cat-logo header,
+  uppercase section labels, icon-badge rows and a highlighted active interest,
+  with **Add interest** pinned above the bottom edge.
 - Opening Interests from the side menu now shows the interests panel right
   away instead of landing on the first interest.
 
 ### Fixed
 
+- The Interests screen now uses the cat logo as its menu button instead of the
+  default hamburger icon, matching the rest of the app.
 - Replying to a subcomment now stays in the same two-level thread as the
   original app: the reply is added next to the other subcomments with an
   `@name` mention instead of failing on an extra nesting level.
+- Editing a reply now keeps the leading `@name` it answers instead of
+  re-prefixing the author's own handle.
 
 ## [1.1.0] - 2026-12-12
 

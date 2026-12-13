@@ -273,6 +273,9 @@ class _SettingsPageState extends State<SettingsPage> {
               // Comments & notifications.
               SettingsSection(
                 title: 'Comments & notifications',
+                footer:
+                    'Nested replies are grouped by the @name a reply starts '
+                    'with. Posting still follows 9GAG\'s two-level threads.',
                 children: [
                   SettingsSwitch(
                     icon: Icons.forum_outlined,
@@ -281,6 +284,14 @@ class _SettingsPageState extends State<SettingsPage> {
                     subtitle: 'Get notified about new replies',
                     value: s.followThreadOnReply,
                     onChanged: app.setFollowThreadOnReply,
+                  ),
+                  SettingsSwitch(
+                    icon: Icons.account_tree_outlined,
+                    color: _cComments,
+                    title: 'Nest sub-replies',
+                    subtitle: 'Group replies under the person they answer',
+                    value: s.nestSubReplies,
+                    onChanged: app.setNestSubReplies,
                   ),
                   SettingsLink(
                     icon: Icons.notifications_rounded,

@@ -241,6 +241,18 @@ void main() {
     expect(reloaded.followThreadOnReply, isFalse);
   });
 
+  test('nested sub-replies are on by default and persist', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsStore();
+    await settings.load();
+    expect(settings.nestSubReplies, isTrue);
+
+    await settings.setNestSubReplies(false);
+    final reloaded = SettingsStore();
+    await reloaded.load();
+    expect(reloaded.nestSubReplies, isFalse);
+  });
+
   test('content toggles use the original guest defaults and persist', () async {
     SharedPreferences.setMockInitialValues({});
     final settings = SettingsStore();

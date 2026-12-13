@@ -24,6 +24,7 @@ class SettingsStore extends ChangeNotifier {
   static const _kFullscreenOverlay = 'setting_fullscreen_overlay';
   static const _kSwipeNextPost = 'setting_swipe_next_post';
   static const _kFollowThreadOnReply = 'setting_follow_thread_on_reply';
+  static const _kNestSubReplies = 'setting_nest_sub_replies';
   static const _kPullToRefresh = 'setting_pull_to_refresh';
   static const _kAutoHideTabBar = 'setting_auto_hide_tab_bar';
   static const _kSafeBrowsing = 'setting_safe_browsing';
@@ -80,6 +81,11 @@ class SettingsStore extends ChangeNotifier {
   /// Follow the comment thread when posting a comment or reply, matching the
   /// 9GAG "Follow thread on reply" setting (on by default there).
   bool followThreadOnReply = true;
+
+  /// Group a sub-reply under the comment its leading `@name` answers instead
+  /// of showing 9GAG's flat second level. This only changes how the thread is
+  /// drawn; replies are still posted with the original two-level rules.
+  bool nestSubReplies = true;
   bool pullToRefresh = true;
   bool autoHideTabBar = true;
 
@@ -234,6 +240,7 @@ class SettingsStore extends ChangeNotifier {
     fullscreenOverlay = prefs.getBool(_kFullscreenOverlay) ?? false;
     swipeNextPost = prefs.getBool(_kSwipeNextPost) ?? true;
     followThreadOnReply = prefs.getBool(_kFollowThreadOnReply) ?? true;
+    nestSubReplies = prefs.getBool(_kNestSubReplies) ?? true;
     pullToRefresh = prefs.getBool(_kPullToRefresh) ?? true;
     autoHideTabBar = prefs.getBool(_kAutoHideTabBar) ?? true;
     safeBrowsing = prefs.getBool(_kSafeBrowsing) ?? false;
@@ -420,6 +427,14 @@ class SettingsStore extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kFollowThreadOnReply, value);
+  }
+
+  Future<void> setNestSubReplies(bool value) async {
+    if (nestSubReplies == value) return;
+    nestSubReplies = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kNestSubReplies, value);
   }
 
   Future<void> setPullToRefresh(bool value) async {

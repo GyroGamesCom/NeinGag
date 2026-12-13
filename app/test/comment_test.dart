@@ -62,6 +62,13 @@ void main() {
       'level': 2,
       'user': {'accountId': '43', 'displayName': 'other'},
     });
+    final addressed = Comment.fromJson({
+      'commentId': 'c_4',
+      'parent': 'c_1',
+      'text': '@other a reply',
+      'level': 2,
+      'user': {'accountId': '43', 'displayName': 'other'},
+    });
 
     expect(topLevel.replyParent, 'c_1');
     expect(subcomment.replyParent, 'c_1');
@@ -72,6 +79,15 @@ void main() {
     expect(subcomment.replyText('hello'), '@other hello');
     expect(subcomment.replyText('@other hello'), '@other hello');
     expect(subcomment.replyText('@Other hello'), '@Other hello');
+
+    // Editing keeps the mention the reply was written against.
+    expect(addressed.editText('new body'), '@other new body');
+    expect(addressed.editText('@other new body'), '@other new body');
+    expect(addressed.editText('@Other new body'), '@Other new body');
+    expect(addressed.editText('@someone else body'), '@someone else body');
+    expect(subcomment.editText('new body'), 'new body');
+    expect(topLevel.editText('plain edit'), 'plain edit');
+    expect(orphan.editText('no mention to keep'), 'no mention to keep');
 
     // A delete-and-repost edit keeps the same level and thread.
     expect(topLevel.repostParent, '');

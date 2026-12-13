@@ -26,7 +26,7 @@ Minimal, ad-free 9GAG feed client for Android and iOS, rebuilt as a Flutter app.
 - **Recents, without saving.** Every post you scroll past is kept in a local Recents list, so you can find it again even if you never upvoted or saved it.
 - **Private by default.** Seen history, scroll positions, settings and saved posts stay on your device. Browsing works as a guest, with no telemetry and no consent popups.
 - **A complete client, not just a viewer.** 9GAG, email, Google, Facebook and Apple sign-in; post creation with photo, GIF or video; nested comments and replies with photo, GIF or video attachments; profiles; search and tag pages; saved posts; block lists; push-notification settings.
-- **Made to be tuned.** Light, dark or automatic theme, dim screen, auto-hiding floating tab bar, autoplay and keep-playing controls, gesture toggles, “show seen posts”, pull-to-refresh, a rearrangeable post action row and cache clearing.
+- **Made to be tuned.** Light, dark or automatic theme, dim screen, auto-hiding floating tab bar, autoplay and keep-playing controls, gesture toggles, “show seen posts”, pull-to-refresh, sub-reply nesting, a rearrangeable post action row and cache clearing.
 
 ## NeinGag vs. the official app
 

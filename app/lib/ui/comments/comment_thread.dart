@@ -10,7 +10,7 @@ import 'comment_tile.dart';
 class CommentThread extends StatelessWidget {
   const CommentThread({
     super.key,
-    required this.comment,
+    required this.node,
     required this.depth,
     required this.hideOffensive,
     this.highlightCommentId,
@@ -24,30 +24,28 @@ class CommentThread extends StatelessWidget {
     required this.onRevealOffensive,
   });
 
-  final Comment comment;
+  final CommentTreeNode node;
   final int depth;
   final bool hideOffensive;
   final String? highlightCommentId;
   final Key? highlightKey;
   final ValueChanged<AppUser> onOpenUser;
-  final ValueChanged<Comment> onToggleReplies;
+  final ValueChanged<CommentTreeNode> onToggleReplies;
   final void Function(Comment comment, int score) onVote;
   final ValueChanged<Comment> onReply;
-  final void Function(Comment comment, bool more) onLoadReplies;
+  final void Function(CommentTreeNode node, bool more) onLoadReplies;
   final ValueChanged<Comment> onShowActions;
   final ValueChanged<Comment> onRevealOffensive;
 
   @override
   Widget build(BuildContext context) {
-    final expanded =
-        comment.repliesLoaded &&
-        !comment.collapsed &&
-        comment.replies.isNotEmpty;
+    final comment = node.comment;
+    final expanded = node.expanded;
     final highlightKey = comment.id == highlightCommentId
         ? this.highlightKey
         : null;
     final tile = CommentTile(
-      comment: comment,
+      node: node,
       depth: depth,
       hideOffensive: hideOffensive,
       highlightKey: highlightKey,
@@ -96,10 +94,10 @@ class CommentThread extends StatelessWidget {
           child: Semantics(
             button: true,
             label: 'Collapse replies',
-            onTap: () => onToggleReplies(comment),
+            onTap: () => onToggleReplies(node),
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => onToggleReplies(comment),
+              onTap: () => onToggleReplies(node),
             ),
           ),
         ),
@@ -113,16 +111,16 @@ class CommentThread extends StatelessWidget {
   /// Very deep threads stop indenting further so replies keep a usable width.
   double _replyIndent(double railX) => railX + _railWidth + (depth < 4 ? 8 : 2);
 
-  /// The replies of [comment], indented to the right of the rail.
+  /// The replies of [node], indented to the right of the rail.
   Widget _replies(double railX) {
     return Padding(
       padding: EdgeInsets.only(left: _replyIndent(railX)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final reply in comment.replies)
+          for (final reply in node.replies)
             CommentThread(
-              comment: reply,
+              node: reply,
               depth: depth + 1,
               hideOffensive: hideOffensive,
               highlightCommentId: highlightCommentId,

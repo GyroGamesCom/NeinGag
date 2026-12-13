@@ -16,7 +16,7 @@ import 'offensive_comment_tile.dart';
 class CommentTile extends StatelessWidget {
   const CommentTile({
     super.key,
-    required this.comment,
+    required this.node,
     required this.depth,
     required this.hideOffensive,
     this.highlightKey,
@@ -29,17 +29,19 @@ class CommentTile extends StatelessWidget {
     required this.onRevealOffensive,
   });
 
-  final Comment comment;
+  final CommentTreeNode node;
   final int depth;
   final bool hideOffensive;
   final Key? highlightKey;
   final ValueChanged<AppUser> onOpenUser;
-  final ValueChanged<Comment> onToggleReplies;
+  final ValueChanged<CommentTreeNode> onToggleReplies;
   final void Function(Comment comment, int score) onVote;
   final ValueChanged<Comment> onReply;
-  final void Function(Comment comment, bool more) onLoadReplies;
+  final void Function(CommentTreeNode node, bool more) onLoadReplies;
   final ValueChanged<Comment> onShowActions;
   final ValueChanged<Comment> onRevealOffensive;
+
+  Comment get comment => node.comment;
 
   /// Layout metrics shared with [CommentThread], which lines its reply rail
   /// up with the centre of the avatar.
@@ -62,8 +64,8 @@ class CommentTile extends StatelessWidget {
         onReveal: () => onRevealOffensive(comment),
       );
     }
-    final expanded = comment.repliesLoaded && !comment.collapsed;
-    final replyWord = comment.childrenTotal == 1 ? 'reply' : 'replies';
+    final expanded = node.expanded;
+    final replyWord = node.totalReplies == 1 ? 'reply' : 'replies';
     // Media-only comments have an empty `text` (the picture lives in the
     // attachments), so they must not fall back to "[deleted]".
     final bodyText = comment.text.isNotEmpty
@@ -94,9 +96,7 @@ class CommentTile extends StatelessWidget {
               // Tapping a comment with replies loads them (first time) or
               // expands/collapses the already loaded subcomments. Buttons and
               // links inside the comment keep their own tap behaviour.
-              onTap: comment.childrenTotal > 0
-                  ? () => onToggleReplies(comment)
-                  : null,
+              onTap: node.totalReplies > 0 ? () => onToggleReplies(node) : null,
               borderRadius: BorderRadius.circular(8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -130,7 +130,7 @@ class CommentTile extends StatelessWidget {
                           ' · deleted',
                           style: TextStyle(fontSize: 10),
                         ),
-                      if (comment.childrenTotal > 0) ...[
+                      if (node.totalReplies > 0) ...[
                         const Spacer(),
                         Icon(
                           expanded ? Icons.expand_less : Icons.expand_more,
@@ -209,7 +209,7 @@ class CommentTile extends StatelessWidget {
                           style: TextStyle(fontSize: 11),
                         ),
                       ),
-                      if (comment.childrenTotal > 0)
+                      if (node.totalReplies > 0)
                         TextButton(
                           style: TextButton.styleFrom(
                             visualDensity: VisualDensity.compact,
@@ -218,7 +218,7 @@ class CommentTile extends StatelessWidget {
                           ),
                           onPressed: comment.loadingReplies
                               ? null
-                              : () => onToggleReplies(comment),
+                              : () => onToggleReplies(node),
                           child: comment.loadingReplies
                               ? const SizedBox(
                                   height: 14,
@@ -228,11 +228,11 @@ class CommentTile extends StatelessWidget {
                                   ),
                                 )
                               : Text(
-                                  !comment.repliesLoaded
-                                      ? 'View ${comment.childrenTotal} $replyWord'
+                                  !node.repliesLoaded
+                                      ? 'View ${node.totalReplies} $replyWord'
                                       : expanded
                                       ? 'Hide $replyWord'
-                                      : 'Show ${comment.childrenTotal} $replyWord',
+                                      : 'Show ${node.totalReplies} $replyWord',
                                   style: TextStyle(
                                     fontSize: 11,
                                     color: comment.loadingReplies
@@ -259,11 +259,7 @@ class CommentTile extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (comment.repliesLoaded &&
-                      !comment.collapsed &&
-                      comment.childrenTotal > comment.replies.length &&
-                      (comment.childrenUrl.isNotEmpty ||
-                          (comment.childrenNext?.isNotEmpty ?? false)))
+                  if (node.canLoadMore)
                     Padding(
                       padding: const EdgeInsets.only(left: 4),
                       child: TextButton(
@@ -272,9 +268,9 @@ class CommentTile extends StatelessWidget {
                           padding: EdgeInsets.zero,
                           minimumSize: const Size(0, 28),
                         ),
-                        onPressed: () => onLoadReplies(comment, true),
+                        onPressed: () => onLoadReplies(node, true),
                         child: Text(
-                          'View ${comment.childrenTotal - comment.replies.length} more replies',
+                          'View ${node.moreReplies} more replies',
                           style: TextStyle(
                             fontSize: 12,
                             color: theme.colorScheme.primary,

@@ -81,6 +81,12 @@ class _CommentsPageState extends State<CommentsPage> {
 
   List<Comment> _comments = [];
   Map<String, int> _commentVotes = {};
+
+  /// Exact reply targets recorded for comments posted in this session. 9GAG's
+  /// flat threads only keep an `@name`, which is ambiguous when that user has
+  /// written several comments; this map restores the clicked parent for the
+  /// author's own replies until the page is reopened.
+  final Map<String, String> _replyTargets = {};
   bool _loading = true;
   String? _error;
   String _replyTo = '';
@@ -191,9 +197,10 @@ class _CommentsPageState extends State<CommentsPage> {
     }
   }
 
-  void _toggleReplies(Comment comment) {
-    if (comment.childrenTotal <= 0) return;
-    if (!comment.repliesLoaded) {
+  void _toggleReplies(CommentTreeNode node) {
+    final comment = node.comment;
+    if (node.totalReplies <= 0) return;
+    if (node.isRoot && !comment.repliesLoaded) {
       if (!comment.loadingReplies) _loadReplies(comment);
       return;
     }
@@ -282,6 +289,9 @@ class _CommentsPageState extends State<CommentsPage> {
         _attachment = null;
         if (posted == null) return;
         _postedId = posted.id.isEmpty ? null : posted.id;
+        if (posted.id.isNotEmpty && replyToId.isNotEmpty) {
+          _replyTargets[posted.id] = replyToId;
+        }
         if (parentId.isEmpty) {
           // A new top-level comment goes on top, like in the original app.
           _comments.insert(0, posted);
@@ -296,6 +306,9 @@ class _CommentsPageState extends State<CommentsPage> {
           parent.repliesLoaded = true;
           parent.collapsed = false;
         }
+        // The answered row may itself be collapsed; open it so the new nested
+        // reply is rendered and can be scrolled into view.
+        replyTarget?.collapsed = false;
       });
       if (parentId.isNotEmpty && follow) {
         _markThreadFollowing(parentId);
@@ -522,6 +535,53 @@ class _CommentsPageState extends State<CommentsPage> {
       if (found != null) return found;
     }
     return null;
+  }
+
+  /// Whether [comment] has replies in the rendered thread.
+  ///
+  /// Flat server data only lists direct replies. With simulated nesting a
+  /// level-2 comment can own a whole sub-thread without having any server
+  /// children, and editing or deleting it must keep that conversation
+  /// attached instead of treating it as a leaf.
+  bool _hasReplies(Comment comment) {
+    if (comment.childrenTotal > 0 || comment.replies.isNotEmpty) return true;
+    final node = _displayNode(comment);
+    return node != null && node.totalReplies > 0;
+  }
+
+  /// Finds [comment]'s row in its current rendered thread.
+  CommentTreeNode? _displayNode(Comment comment) {
+    Comment? root;
+    for (final top in _comments) {
+      if (identical(top, comment)) {
+        root = top;
+        break;
+      }
+      if (_findComment(top.replies, comment.id) != null) {
+        root = top;
+        break;
+      }
+    }
+    if (root == null) return null;
+    final tree = buildCommentTree(
+      root,
+      nestSubReplies: context.read<AppState>().settings.nestSubReplies,
+      replyTargets: _replyTargets,
+    );
+    CommentTreeNode? found;
+    void walk(CommentTreeNode node) {
+      if (found != null) return;
+      if (identical(node.comment, comment) || node.comment.id == comment.id) {
+        found = node;
+        return;
+      }
+      for (final child in node.replies) {
+        walk(child);
+      }
+    }
+
+    walk(tree);
+    return found;
   }
 
   /// Reveals the comment a notification pointed at.
@@ -923,7 +983,7 @@ class _CommentsPageState extends State<CommentsPage> {
       _showMessage('This comment has nothing to edit');
       return;
     }
-    final hasReplies = comment.childrenTotal > 0 || comment.replies.isNotEmpty;
+    final hasReplies = _hasReplies(comment);
     final edited = await showEditCommentDialog(
       context,
       initialText: current,
@@ -936,8 +996,9 @@ class _CommentsPageState extends State<CommentsPage> {
     }
 
     final parentId = comment.repostParent;
-    final text = comment.level > 1 ? comment.replyText(edited) : edited;
+    final text = comment.editText(edited);
     final follow = comment.followingThread;
+    final inheritedTarget = _replyTargets[comment.id];
     try {
       // Add the replacement first so a failed create leaves the original
       // comment untouched.
@@ -964,6 +1025,10 @@ class _CommentsPageState extends State<CommentsPage> {
         rethrow;
       }
       if (!mounted) return;
+      _replyTargets.remove(comment.id);
+      if (inheritedTarget != null) {
+        _replyTargets[posted.id] = inheritedTarget;
+      }
       setState(() {
         _commentVotes.remove(comment.id);
         if (hasReplies) {
@@ -1012,10 +1077,9 @@ class _CommentsPageState extends State<CommentsPage> {
     try {
       await app.api.deleteComment(comment.id, postUrl: widget.post.url);
       if (!mounted) return;
+      final hasReplies = _hasReplies(comment);
       setState(() {
         _commentVotes.remove(comment.id);
-        final hasReplies =
-            comment.childrenTotal > 0 || comment.replies.isNotEmpty;
         if (hasReplies) {
           // 9GAG keeps a deleted comment as a placeholder while its replies
           // are still there, so the thread stays readable.
@@ -1391,10 +1455,17 @@ class _CommentsPageState extends State<CommentsPage> {
     final hideOffensive = context.select<AppState, bool>(
       (app) => app.settings.hideOffensiveComments,
     );
+    final nestSubReplies = context.select<AppState, bool>(
+      (app) => app.settings.nestSubReplies,
+    );
     for (final c in _comments) {
       tiles.add(
         CommentThread(
-          comment: c,
+          node: buildCommentTree(
+            c,
+            nestSubReplies: nestSubReplies,
+            replyTargets: _replyTargets,
+          ),
           depth: 0,
           hideOffensive: hideOffensive,
           highlightCommentId: _highlightCommentId,
@@ -1409,7 +1480,7 @@ class _CommentsPageState extends State<CommentsPage> {
             });
             _focus.requestFocus();
           },
-          onLoadReplies: (comment, more) => _loadReplies(comment, more: more),
+          onLoadReplies: (node, more) => _loadReplies(node.thread, more: more),
           onShowActions: _showCommentActions,
           onRevealOffensive: (comment) =>
               setState(() => comment.offensiveRevealed = true),

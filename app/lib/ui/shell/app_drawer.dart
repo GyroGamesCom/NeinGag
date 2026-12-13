@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../state/app_state.dart';
-import '../cat_logo.dart';
 import '../interests_page.dart';
 import '../login_page.dart';
 import '../profile/profile_page.dart';
@@ -10,6 +9,7 @@ import '../recents_page.dart';
 import '../saved_page.dart';
 import '../settings_page.dart';
 import '../widgets.dart';
+import 'drawer_widgets.dart';
 
 /// The side menu, opened by tapping the cat logo in the top bar.
 ///
@@ -34,8 +34,7 @@ class AppDrawer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final scheme = Theme.of(context).colorScheme;
     return Drawer(
       child: SafeArea(
         child: Padding(
@@ -44,22 +43,7 @@ class AppDrawer extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // Brand.
-              Padding(
-                padding: const EdgeInsets.fromLTRB(6, 4, 6, 18),
-                child: Row(
-                  children: [
-                    const CatLogo(size: 28),
-                    const SizedBox(width: 10),
-                    Text(
-                      'NeinGag',
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.5,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              const DrawerBrand(title: 'NeinGag'),
               _AccountCard(
                 app: app,
                 onTap: () => _go(
@@ -83,22 +67,22 @@ class AppDrawer extends StatelessWidget {
                 label: const Text('Create post'),
               ),
               const SizedBox(height: 22),
-              _SectionLabel('Library'),
+              const DrawerSectionLabel('Library'),
               Expanded(
                 child: ListView(
                   padding: EdgeInsets.zero,
                   children: [
-                    _DrawerItem(
+                    DrawerNavItem(
                       icon: Icons.history_rounded,
                       label: 'Recents',
                       onTap: () => _go(context, const RecentsPage()),
                     ),
-                    _DrawerItem(
+                    DrawerNavItem(
                       icon: Icons.bookmark_outline_rounded,
                       label: 'Saved',
                       onTap: () => _go(context, const SavedPage()),
                     ),
-                    _DrawerItem(
+                    DrawerNavItem(
                       icon: Icons.interests_outlined,
                       label: 'Interests',
                       onTap: () => _go(context, const InterestsPage()),
@@ -108,13 +92,13 @@ class AppDrawer extends StatelessWidget {
               ),
               Divider(color: scheme.outlineVariant),
               const SizedBox(height: 6),
-              _DrawerItem(
+              DrawerNavItem(
                 icon: Icons.settings_outlined,
                 label: 'Settings',
                 onTap: () => _go(context, const SettingsPage()),
               ),
               if (app.isLoggedIn)
-                _DrawerItem(
+                DrawerNavItem(
                   icon: Icons.logout_rounded,
                   label: 'Log out',
                   muted: true,
@@ -185,85 +169,6 @@ class _AccountCard extends StatelessWidget {
               ),
               Icon(Icons.chevron_right_rounded, color: scheme.outline),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-      child: Text(
-        text.toUpperCase(),
-        style: TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.8,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-      ),
-    );
-  }
-}
-
-class _DrawerItem extends StatelessWidget {
-  const _DrawerItem({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.muted = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool muted;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final fg = muted ? scheme.onSurfaceVariant : scheme.onSurface;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Material(
-        color: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: scheme.surface,
-                    borderRadius: BorderRadius.circular(11),
-                    border: Border.all(color: scheme.outlineVariant),
-                  ),
-                  child: Icon(icon, size: 19, color: fg),
-                ),
-                const SizedBox(width: 14),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: fg,
-                  ),
-                ),
-              ],
-            ),
           ),
         ),
       ),

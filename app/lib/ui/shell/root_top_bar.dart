@@ -3,8 +3,8 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 
 import '../../state/app_state.dart';
-import '../cat_logo.dart';
 import '../widgets.dart';
+import 'drawer_widgets.dart';
 
 /// The root app bar. It floats above the feed and only slides up when the
 /// tab bar hides; the feed never re-lays out, so scrolling does not make the
@@ -79,21 +79,7 @@ class RootTopBar extends StatelessWidget {
                     ),
                   ),
                   // The logo is the menu button: tapping it opens the drawer.
-                  title: Tooltip(
-                    message: 'Menu',
-                    child: Semantics(
-                      button: true,
-                      label: 'Open menu',
-                      child: InkResponse(
-                        onTap: () => Scaffold.of(context).openDrawer(),
-                        radius: 26,
-                        child: const Padding(
-                          padding: EdgeInsets.all(8),
-                          child: CatLogo(size: 30),
-                        ),
-                      ),
-                    ),
-                  ),
+                  title: const CatMenuButton(size: 30),
                   actions: [
                     if (darkThemeActive || dimActive)
                       IconButton(

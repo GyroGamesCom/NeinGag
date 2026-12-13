@@ -2,6 +2,24 @@ import 'post.dart';
 import 'relative_time.dart';
 import 'user.dart';
 
+/// The `@name` at the very start of [text], without the trailing space.
+///
+/// 9GAG's reply action prepends one when a subcomment is answered, so the
+/// mention is the only address information a flat reply carries. The handle
+/// characters match the original app's `@[a-zA-Z0-9_]+` mention pattern.
+String? leadingMentionToken(String text) {
+  final match = _leadingMention.firstMatch(text);
+  return match?.group(0)?.trim();
+}
+
+/// The handle inside [leadingMentionToken], without the `@`.
+String leadingMentionHandle(String text) {
+  final match = _leadingMention.firstMatch(text);
+  return match?.group(1) ?? '';
+}
+
+final _leadingMention = RegExp(r'^\s*@([A-Za-z0-9_]+)');
+
 class Comment {
   final String id;
   final String parent;
@@ -131,6 +149,21 @@ class Comment {
     final mention = '@$handle ';
     if (text.toLowerCase().startsWith(mention.toLowerCase())) return text;
     return '$mention$text';
+  }
+
+  /// The text an edit of this comment should post.
+  ///
+  /// Editing is a delete-and-repost, so a reply has to keep the leading
+  /// `@name` that says whom it answers. Re-prefixing the author's own handle
+  /// would change the addressee (and break the simulated nesting).
+  String editText(String text) {
+    if (level <= 1) return text;
+    final mention = leadingMentionToken(this.text);
+    if (mention == null || mention.isEmpty) return text;
+    // If the edited text already starts with a mention, keep whatever the
+    // author typed instead of prepending a second one.
+    if (leadingMentionToken(text) != null) return text;
+    return '$mention ${text.trimLeft()}';
   }
 
   /// Applies an optimistic comment vote and returns the previous state so the
