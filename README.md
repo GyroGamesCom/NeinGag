@@ -24,6 +24,7 @@ Minimal, ad-free 9GAG feed client for Android and iOS, rebuilt as a Flutter app.
 - **Seen once, gone everywhere.** Posts you scroll past are stored in an on-device seen cache once more than half the card is visible. A post seen in Home is filtered out of Top, Trending and Fresh too, and a refresh keeps paging until it finds posts you have not seen instead of showing the same list again.
 - **Fast and battery-friendly.** No polling, no background workers, no analytics or ad SDKs. Android traffic runs through native OkHttp with connection reuse, lists build lazily, scroll saving is debounced, only one inline video plays at a time, off-screen players are paused and disposed, and caches stay bounded (80 MB / 300 images in memory, 250 images on disk).
 - **Recents, without saving.** Every post you scroll past is kept in a local Recents list, so you can find it again even if you never upvoted or saved it.
+- **Replies and sub-replies nest visibly.** Comment threads are drawn as a tree, so an answer stays indented under the reply it answers instead of collapsing into 9GAG's flat second level. Replies that open with an `@name` are grouped under the comment they address, each group with its own expand/collapse controls, and the **Nest sub-replies** setting switches the extra depth off again.
 - **Private by default.** Seen history, scroll positions, settings and saved posts stay on your device. Browsing works as a guest, with no telemetry and no consent popups.
 - **A complete client, not just a viewer.** 9GAG, email, Google, Facebook and Apple sign-in; post creation with photo, GIF or video; nested comments and replies with photo, GIF or video attachments; profiles; search and tag pages; saved posts; block lists; push-notification settings.
 - **Made to be tuned.** Light, dark or automatic theme, dim screen, auto-hiding floating tab bar, autoplay and keep-playing controls, gesture toggles, “show seen posts”, pull-to-refresh, sub-reply nesting, a rearrangeable post action row and cache clearing.
@@ -101,10 +102,6 @@ the menu.
 | :---: | :---: | :---: |
 | <img src="screenshots/feed-dark.png" width="260" alt="Feed, dark theme"> | <img src="screenshots/drawer.png" width="260" alt="Side menu"> | <img src="screenshots/settings-dark.png" width="260" alt="Settings, dark theme"> |
 
-| Recents | Seen-post controls | Feature tour |
-| :---: | :---: | :---: |
-| <img src="screenshots/recents.png" width="260" alt="Recents"> | <img src="screenshots/seen-settings.png" width="260" alt="Seen-post settings"> | <img src="screenshots/feature-tour.gif" width="260" alt="Feature tour"> |
-
 ## Download & install
 
 Prebuilt binaries live in [`builds/`](builds/) — see
@@ -129,7 +126,7 @@ All downloads are hosted on the [Releases](https://github.com/GyroGamesCom/NeinG
 app/           the Flutter client — see app/README.md for features, API notes and build instructions
 builds/        downloadable Android APKs and the unsigned iOS IPA
 design/        app icon sources
-screenshots/   README screenshots and the feature-tour GIF
+screenshots/   README screenshots
 CHANGELOG.md   release history
 ```
 
