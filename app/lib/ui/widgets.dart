@@ -402,3 +402,14 @@ Future<bool> confirmDestructiveAction(
   );
   return confirmed == true && context.mounted;
 }
+
+/// Waits for a just-closed bottom sheet to finish sliding away.
+///
+/// The future returned by `showModalBottomSheet` completes as soon as the pop
+/// starts, not when the route is gone, so the caller resumes while the sheet is
+/// still animating out. Presenting a platform screen in that window is racy:
+/// on iOS the out-of-process photo picker (`PHPickerViewController`) can appear
+/// on top of the still-dismissing sheet and then swallow every touch, leaving
+/// it stuck. Media pickers therefore wait a beat before asking for one.
+Future<void> waitForModalSheetDismissal() =>
+    Future<void>.delayed(const Duration(milliseconds: 250));

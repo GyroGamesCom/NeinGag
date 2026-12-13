@@ -399,6 +399,10 @@ class _CommentsPageState extends State<CommentsPage> {
       ),
     );
     if (choice == null || !mounted) return;
+    // The sheet is still animating away; presenting the platform picker now
+    // can leave it unresponsive (see [waitForModalSheetDismissal]).
+    await waitForModalSheetDismissal();
+    if (!mounted) return;
     final video =
         choice == _AttachmentChoice.videoGallery ||
         choice == _AttachmentChoice.videoCamera;

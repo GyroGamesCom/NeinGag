@@ -18,6 +18,7 @@ import 'create_post/source_button.dart';
 import 'create_post/upload_overlay.dart';
 import 'login_page.dart';
 import 'post_detail_page.dart';
+import 'widgets.dart';
 
 /// The complete "Create post" flow: pick a photo/GIF/video, write a title,
 /// add tags and publish through the same upload pipeline as the official app.
@@ -173,6 +174,10 @@ class _CreatePostPageState extends State<CreatePostPage> {
       ),
     );
     if (source == null) return;
+    // The sheet is still animating away; presenting the platform picker now
+    // can leave it unresponsive (see [waitForModalSheetDismissal]).
+    await waitForModalSheetDismissal();
+    if (!mounted) return;
 
     try {
       final XFile? picked = video
