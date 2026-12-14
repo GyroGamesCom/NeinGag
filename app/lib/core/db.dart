@@ -55,6 +55,13 @@ abstract interface class LocalDb {
 
   /// Stores the user's vote for [commentId]. A zero vote clears the entry.
   Future<void> setCommentVote(String commentId, int vote);
+
+  /// Post ids the user has upvoted or downvoted, persisted locally so the
+  /// main feeds can keep hiding them across restarts.
+  Future<Set<String>> votedPostIds();
+
+  /// Stores the user's vote for [postId]. A zero vote clears the entry.
+  Future<void> setPostVote(String postId, int vote);
 }
 
 class SqliteDb implements LocalDb {
@@ -67,7 +74,7 @@ class SqliteDb implements LocalDb {
     final dir = await getDatabasesPath();
     _db = await openDatabase(
       p.join(dir, 'mygag.db'),
-      version: 2,
+      version: 3,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE seen_posts (
@@ -106,10 +113,14 @@ class SqliteDb implements LocalDb {
           )
         ''');
         await _createCommentVotes(db);
+        await _createVotedPosts(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           await _createCommentVotes(db);
+        }
+        if (oldVersion < 3) {
+          await _createVotedPosts(db);
         }
       },
     );
@@ -120,6 +131,16 @@ class SqliteDb implements LocalDb {
     return db.execute('''
       CREATE TABLE comment_votes (
         comment_id TEXT PRIMARY KEY,
+        vote INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+  }
+
+  static Future<void> _createVotedPosts(Database db) {
+    return db.execute('''
+      CREATE TABLE voted_posts (
+        post_id TEXT PRIMARY KEY,
         vote INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )
@@ -326,6 +347,28 @@ class SqliteDb implements LocalDb {
     }
     await d.insert('comment_votes', {
       'comment_id': commentId,
+      'vote': vote,
+      'updated_at': DateTime.now().millisecondsSinceEpoch,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  @override
+  Future<Set<String>> votedPostIds() async {
+    final d = await db;
+    final rows = await d.query('voted_posts', columns: ['post_id']);
+    return rows.map((r) => r['post_id'] as String).toSet();
+  }
+
+  @override
+  Future<void> setPostVote(String postId, int vote) async {
+    if (postId.isEmpty) return;
+    final d = await db;
+    if (vote == 0) {
+      await d.delete('voted_posts', where: 'post_id = ?', whereArgs: [postId]);
+      return;
+    }
+    await d.insert('voted_posts', {
+      'post_id': postId,
       'vote': vote,
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     }, conflictAlgorithm: ConflictAlgorithm.replace);

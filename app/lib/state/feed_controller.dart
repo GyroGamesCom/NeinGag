@@ -21,6 +21,7 @@ class FeedController extends ChangeNotifier {
     required this.fetcher,
     this.pageSize = 12,
     this.filterSeen = true,
+    this.filterVoted = true,
   }) {
     _blockedTitles = Set.of(app.settings.blockedTitles);
     _blockedInterests = Set.of(app.settings.blockedInterests);
@@ -37,6 +38,10 @@ class FeedController extends ChangeNotifier {
   /// every post so browsing a tag never empties the main feed's unseen list.
   final bool filterSeen;
 
+  /// Whether posts the user has upvoted or downvoted are hidden. Main feed
+  /// tabs hide them; tag pages still show them.
+  final bool filterVoted;
+
   final List<Post> posts = [];
   String? cursor;
   bool loading = false;
@@ -51,12 +56,16 @@ class FeedController extends ChangeNotifier {
   Set<String> _blockedTitles = {};
   Set<String> _blockedInterests = {};
   Set<String> _blockedTags = {};
+  Set<String> _voted = {};
+  int _postVoteVersion = 0;
 
   Future<void> init() async {
     if (initialized) return;
     initialized = true;
     _seen = await app.db.seenIds();
     _blocked = await app.db.blockedUsers();
+    _voted = await app.db.votedPostIds();
+    _postVoteVersion = app.postVoteVersion;
     _blockedTitles = Set.of(app.settings.blockedTitles);
     _blockedInterests = Set.of(app.settings.blockedInterests);
     _blockedTags = Set.of(app.settings.blockedTags);
@@ -67,7 +76,10 @@ class FeedController extends ChangeNotifier {
         ..clear()
         ..addAll(
           cache.posts.where(
-            (p) => !_blocked.contains(p.creator?.accountId) && !_isBlocked(p),
+            (p) =>
+                !_blocked.contains(p.creator?.accountId) &&
+                !_isBlocked(p) &&
+                !(filterVoted && _isVoted(p)),
           ),
         );
       cursor = cache.after;
@@ -82,17 +94,23 @@ class FeedController extends ChangeNotifier {
     }
   }
 
-  /// Removes posts whose content was blocked while the feed is already on
-  /// screen.
+  /// Removes posts whose content was blocked or that were voted on while the
+  /// feed is already on screen.
   void _onAppChanged() {
     final nextTitles = app.settings.blockedTitles;
     final nextInterests = app.settings.blockedInterests;
     final nextTags = app.settings.blockedTags;
-    if (setEquals(nextTitles, _blockedTitles) &&
-        setEquals(nextInterests, _blockedInterests) &&
-        setEquals(nextTags, _blockedTags)) {
-      return;
+    final blocksChanged =
+        !setEquals(nextTitles, _blockedTitles) ||
+        !setEquals(nextInterests, _blockedInterests) ||
+        !setEquals(nextTags, _blockedTags);
+    final votesChanged = app.postVoteVersion != _postVoteVersion;
+    if (!blocksChanged && !votesChanged) return;
+    if (votesChanged) {
+      _postVoteVersion = app.postVoteVersion;
+      unawaited(_reloadVotes());
     }
+    if (!blocksChanged) return;
     _blockedTitles = Set.of(nextTitles);
     _blockedInterests = Set.of(nextInterests);
     _blockedTags = Set.of(nextTags);
@@ -100,6 +118,19 @@ class FeedController extends ChangeNotifier {
     posts.removeWhere(_isBlocked);
     if (posts.length != before) notifyListeners();
   }
+
+  Future<void> _reloadVotes() async {
+    final voted = await app.db.votedPostIds();
+    _voted = voted;
+    if (!filterVoted) return;
+    final before = posts.length;
+    posts.removeWhere(_isVoted);
+    if (posts.length == before) return;
+    await app.db.saveFeed(key, posts, cursor, didEnd);
+    notifyListeners();
+  }
+
+  bool _isVoted(Post p) => p.voteState != 0 || _voted.contains(p.id);
 
   @override
   void dispose() {
@@ -133,6 +164,7 @@ class FeedController extends ChangeNotifier {
     if (filterSeen && !app.settings.showSeen && _seen.contains(p.id)) {
       return false;
     }
+    if (filterVoted && _isVoted(p)) return false;
     return true;
   }
 
@@ -166,6 +198,8 @@ class FeedController extends ChangeNotifier {
     try {
       _seen = await app.db.seenIds();
       _blocked = await app.db.blockedUsers();
+      _voted = await app.db.votedPostIds();
+      _postVoteVersion = app.postVoteVersion;
       _blockedTitles = Set.of(app.settings.blockedTitles);
       _blockedInterests = Set.of(app.settings.blockedInterests);
       _blockedTags = Set.of(app.settings.blockedTags);
@@ -261,6 +295,8 @@ class FeedController extends ChangeNotifier {
 
   Future<void> vote(Post post, int score) async {
     final previous = post.voteState;
+    final previousUp = post.upVotes;
+    final previousDown = post.downVotes;
     if (previous == score) {
       post.voteState = 0;
       if (score == 1) post.upVotes--;
@@ -278,9 +314,20 @@ class FeedController extends ChangeNotifier {
       await app.api.vote(post.id, score, viewType: 'hot', feedId: post.feedId);
     } catch (e) {
       post.voteState = previous;
+      post.upVotes = previousUp;
+      post.downVotes = previousDown;
       notifyListeners();
       rethrow;
     }
+    await app.recordPostVote(post.id, score);
+    if (score == 0) {
+      _voted.remove(post.id);
+      return;
+    }
+    _voted.add(post.id);
+    if (!filterVoted || !posts.remove(post)) return;
+    await app.db.saveFeed(key, posts, cursor, didEnd);
+    notifyListeners();
   }
 
   Future<void> reloadBlocks() async {

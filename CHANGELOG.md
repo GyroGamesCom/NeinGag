@@ -8,6 +8,9 @@ All notable changes to NeinGag are documented here. This project follows
 
 ### Added
 
+- Upvoted and downvoted posts are hidden from the main feeds (Home, Top,
+  Trending and Fresh). Voting removes the card immediately, the choice is
+  remembered locally across restarts, and tag pages still show voted posts.
 - Account switcher in the side menu: sign in with several 9GAG accounts, add
   another account without signing out first, and switch between them (or back
   to guest) from one sheet. Each saved account keeps its own token, profile and

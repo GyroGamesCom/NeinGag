@@ -90,6 +90,7 @@ class _PostCardState extends State<PostCard> {
         }
         setState(() {});
         await app.api.vote(post.id, score, feedId: post.feedId);
+        await app.recordPostVote(post.id, score);
       }
       if (mounted) setState(() {});
     } catch (e) {

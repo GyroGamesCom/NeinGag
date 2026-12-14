@@ -66,6 +66,11 @@ class AppState extends ChangeNotifier {
   /// in-flight profile refresh cannot overwrite the optimistic toggle state.
   int _contentPreferencesVersion = 0;
 
+  /// Incremented whenever a post vote is stored locally, so open feeds can
+  /// drop posts the user just voted on.
+  int _postVoteVersion = 0;
+  int get postVoteVersion => _postVoteVersion;
+
   Future<void> init() async {
     prefs = await SharedPreferences.getInstance();
     api = Api(prefs);
@@ -668,6 +673,15 @@ class AppState extends ChangeNotifier {
 
   Future<void> clearSeen() async {
     await db.clearSeen();
+    notifyListeners();
+  }
+
+  /// Records the active vote on [postId] locally so the main feeds can hide
+  /// posts the user already upvoted or downvoted. A zero vote clears it.
+  Future<void> recordPostVote(String postId, int score) async {
+    if (postId.isEmpty) return;
+    await db.setPostVote(postId, score);
+    _postVoteVersion++;
     notifyListeners();
   }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neingag/core/api/api.dart';
 import 'package:neingag/core/db.dart';
 import 'package:neingag/core/settings.dart';
 import 'package:neingag/models/cached_feed.dart';
@@ -13,6 +14,7 @@ import 'fakes.dart';
 
 class _FakeDb extends FakeLocalDb {
   Set<String> seen = {};
+  Set<String> voted = {};
   List<Post> savedPosts = [];
   String? savedCursor;
   bool savedEnd = false;
@@ -22,6 +24,18 @@ class _FakeDb extends FakeLocalDb {
 
   @override
   Future<Set<String>> blockedUsers() async => {};
+
+  @override
+  Future<Set<String>> votedPostIds() async => voted;
+
+  @override
+  Future<void> setPostVote(String postId, int vote) async {
+    if (vote == 0) {
+      voted.remove(postId);
+    } else {
+      voted.add(postId);
+    }
+  }
 
   @override
   Future<CachedFeed?> loadFeed(String key) async => null;
@@ -42,10 +56,32 @@ class _FakeDb extends FakeLocalDb {
   Future<double> loadScroll(String key) async => 0;
 }
 
+class _FakeApi extends Api {
+  _FakeApi(super.prefs);
+
+  final List<(String, int)> votes = [];
+  bool failNext = false;
+
+  @override
+  Future<void> vote(
+    String postId,
+    int score, {
+    String viewType = 'hot',
+    String feedId = '',
+  }) async {
+    if (failNext) {
+      failNext = false;
+      throw Exception('vote failed');
+    }
+    votes.add((postId, score));
+  }
+}
+
 class _FakeApp extends AppState {
-  _FakeApp(this._db);
+  _FakeApp(this._db, {this.fakeApi});
 
   final _FakeDb _db;
+  final Api? fakeApi;
   final SettingsStore _settings = SettingsStore();
 
   @override
@@ -53,6 +89,9 @@ class _FakeApp extends AppState {
 
   @override
   SettingsStore get settings => _settings;
+
+  @override
+  Api get api => fakeApi!;
 
   @override
   bool get isLoggedIn => false;
@@ -263,6 +302,121 @@ void main() {
     expect(controller.posts.map((p) => p.id), ['1', '2', '3']);
 
     controller.removePost('2');
+
+    expect(controller.posts.map((p) => p.id), ['1', '3']);
+    expect(db.savedPosts.map((p) => p.id), ['1', '3']);
+  });
+
+  test('main feed hides locally voted and server-voted posts', () async {
+    final db = _FakeDb()..voted = {'2'};
+    final app = _FakeApp(db);
+    final page = {
+      'posts': [
+        _postJson(1),
+        _postJson(2),
+        {..._postJson(3), 'isVoted': 1},
+        {..._postJson(4), 'isVoted': -1},
+      ],
+      'after': '4',
+      'didEndOfList': 1,
+    };
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      fetcher: ({cursor, required count}) async => page,
+    );
+
+    await controller.init();
+
+    expect(controller.posts.map((p) => p.id), ['1']);
+  });
+
+  test('tag feeds keep showing voted posts', () async {
+    final db = _FakeDb()..voted = {'2'};
+    final app = _FakeApp(db);
+    final page = {
+      'posts': [
+        _postJson(1),
+        _postJson(2),
+        {..._postJson(3), 'isVoted': 1},
+        {..._postJson(4), 'isVoted': -1},
+      ],
+      'after': '4',
+      'didEndOfList': 1,
+    };
+    final controller = FeedController(
+      app: app,
+      key: 'tag:test',
+      filterSeen: false,
+      filterVoted: false,
+      fetcher: ({cursor, required count}) async => page,
+    );
+
+    await controller.init();
+
+    expect(controller.posts.map((p) => p.id), ['1', '2', '3', '4']);
+  });
+
+  test('voting removes the post and persists the vote', () async {
+    SharedPreferences.setMockInitialValues({});
+    final db = _FakeDb();
+    final api = _FakeApi(await SharedPreferences.getInstance());
+    final app = _FakeApp(db, fakeApi: api);
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      fetcher: ({cursor, required count}) async => _page(1, 3, '3', end: 1),
+    );
+
+    await controller.init();
+    await controller.vote(controller.posts[1], 1);
+
+    expect(controller.posts.map((p) => p.id), ['1', '3']);
+    expect(db.voted, {'2'});
+    expect(db.savedPosts.map((p) => p.id), ['1', '3']);
+    expect(api.votes, [('2', 1)]);
+
+    await controller.vote(controller.posts[0], -1);
+
+    expect(controller.posts.map((p) => p.id), ['3']);
+    expect(db.voted, {'1', '2'});
+    expect(api.votes, [('2', 1), ('1', -1)]);
+  });
+
+  test('a failed vote keeps the post and does not remember the vote', () async {
+    SharedPreferences.setMockInitialValues({});
+    final db = _FakeDb();
+    final api = _FakeApi(await SharedPreferences.getInstance())
+      ..failNext = true;
+    final app = _FakeApp(db, fakeApi: api);
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      fetcher: ({cursor, required count}) async => _page(1, 3, '3', end: 1),
+    );
+
+    await controller.init();
+    final post = controller.posts[1];
+    await expectLater(controller.vote(post, 1), throwsException);
+
+    expect(controller.posts.map((p) => p.id), ['1', '2', '3']);
+    expect(post.voteState, 0);
+    expect(post.upVotes, 2);
+    expect(db.voted, isEmpty);
+  });
+
+  test('a vote recorded outside the feed removes the post live', () async {
+    final db = _FakeDb();
+    final app = _FakeApp(db);
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      fetcher: ({cursor, required count}) async => _page(1, 3, '3', end: 1),
+    );
+
+    await controller.init();
+    await app.recordPostVote('2', 1);
+    await Future<void>.delayed(Duration.zero);
 
     expect(controller.posts.map((p) => p.id), ['1', '3']);
     expect(db.savedPosts.map((p) => p.id), ['1', '3']);

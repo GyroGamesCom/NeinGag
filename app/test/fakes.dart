@@ -62,4 +62,10 @@ class FakeLocalDb implements LocalDb {
 
   @override
   Future<void> setCommentVote(String commentId, int vote) async {}
+
+  @override
+  Future<Set<String>> votedPostIds() async => {};
+
+  @override
+  Future<void> setPostVote(String postId, int vote) async {}
 }

@@ -215,6 +215,7 @@ class _TagFeedViewState extends State<TagFeedView> {
       key: 'tag:${SettingsStore.normalizeTag(widget.tag)}',
       pageSize: _pageSize,
       filterSeen: false,
+      filterVoted: false,
       fetcher: _fetchPage,
     );
     _scroll.addListener(_onScroll);
