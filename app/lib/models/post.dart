@@ -156,5 +156,10 @@ class Post {
     );
   }
 
-  Map<String, dynamic> toJson() => raw;
+  Map<String, dynamic> toJson() => {
+    ...raw,
+    'isVoted': voteState,
+    'upVoteCount': upVotes,
+    'downVoteCount': downVotes,
+  };
 }

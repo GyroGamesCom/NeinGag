@@ -203,6 +203,7 @@ class _TagFeedViewState extends State<TagFeedView> {
   late final FeedController _controller;
   final ScrollController _scroll = ScrollController();
   bool _tagBlocked = false;
+  bool _autoLoadScheduled = false;
 
   @override
   void initState() {
@@ -219,15 +220,57 @@ class _TagFeedViewState extends State<TagFeedView> {
       fetcher: _fetchPage,
     );
     _scroll.addListener(_onScroll);
+    _controller.addListener(_scheduleAutoLoadMore);
     _controller.init();
   }
 
   @override
   void dispose() {
     _app.removeListener(_onAppChanged);
+    _controller.removeListener(_scheduleAutoLoadMore);
     _scroll.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  void _scheduleAutoLoadMore() {
+    if (_autoLoadScheduled || !mounted) return;
+    final c = _controller;
+    if (c.loading || c.loadingMore || c.didEnd || c.loadMoreError != null) {
+      return;
+    }
+    _autoLoadScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _autoLoadScheduled = false;
+      if (!mounted || !_scroll.hasClients) return;
+      final c = _controller;
+      if (c.loading || c.loadingMore || c.didEnd || c.loadMoreError != null) {
+        return;
+      }
+      final position = _scroll.position;
+      if (position.pixels > position.maxScrollExtent - 700) {
+        c.loadMore();
+      }
+    });
+  }
+
+  Widget _loadMoreFooter() {
+    if (_controller.loadMoreError != null) {
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Center(
+          child: TextButton.icon(
+            onPressed: _controller.loadMore,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Could not load more. Tap to retry'),
+          ),
+        ),
+      );
+    }
+    return const Padding(
+      padding: EdgeInsets.all(24),
+      child: Center(child: CircularProgressIndicator()),
+    );
   }
 
   void _onAppChanged() {
@@ -318,16 +361,14 @@ class _TagFeedViewState extends State<TagFeedView> {
           );
         }
 
+        _scheduleAutoLoadMore();
         final list = ListView.builder(
           controller: _scroll,
           padding: EdgeInsets.only(bottom: widget.bottomPadding),
           itemCount: _controller.posts.length + (_controller.didEnd ? 0 : 1),
           itemBuilder: (context, index) {
             if (index >= _controller.posts.length) {
-              return const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: CircularProgressIndicator()),
-              );
+              return _loadMoreFooter();
             }
             final post = _controller.posts[index];
             return PostCard(

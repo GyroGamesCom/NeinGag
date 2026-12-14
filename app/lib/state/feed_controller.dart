@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:visibility_detector/visibility_detector.dart';
 
 import '../core/log.dart';
 import '../core/perceptual_hash.dart';
@@ -43,8 +44,8 @@ class FeedController extends ChangeNotifier {
   /// every post so browsing a tag never empties the main feed's unseen list.
   final bool filterSeen;
 
-  /// Whether posts the user has upvoted or downvoted are hidden. Main feed
-  /// tabs hide them; tag pages still show them.
+  /// Whether posts the user has upvoted or downvoted are hidden on the next
+  /// refresh or page load. Main feed tabs hide them; tag pages still show them.
   final bool filterVoted;
 
   final List<Post> posts = [];
@@ -54,7 +55,16 @@ class FeedController extends ChangeNotifier {
   bool didEnd = false;
   bool initialized = false;
   String? error;
+
+  /// Error from the most recent [loadMore] call, shown in the list footer so a
+  /// failed page can be retried without discarding the loaded posts.
+  String? loadMoreError;
   double savedOffset = 0;
+
+  /// Whether the active refresh was requested as an explicit jump back to the
+  /// top. The UI hides the old (already seen) list behind a spinner while this
+  /// refresh is in flight instead of flashing stale posts at the top.
+  bool refreshingFromTop = false;
 
   Set<String> _seen = {};
   Set<int> _fingerprints = {};
@@ -110,7 +120,7 @@ class FeedController extends ChangeNotifier {
   Future<void> init() async {
     if (initialized) return;
     initialized = true;
-    _seen = await app.db.seenIds();
+    _seen = await app.seenPostIds();
     _blocked = await app.db.blockedUsers();
     _voted = await app.db.votedPostIds();
     _postVoteVersion = app.postVoteVersion;
@@ -128,10 +138,7 @@ class FeedController extends ChangeNotifier {
         ..clear()
         ..addAll(
           cache.posts.where(
-            (p) =>
-                !_blocked.contains(p.creator?.accountId) &&
-                !_isBlocked(p) &&
-                !(filterVoted && _isVoted(p)),
+            (p) => !_blocked.contains(p.creator?.accountId) && !_isBlocked(p),
           ),
         );
       cursor = cache.after;
@@ -146,9 +153,8 @@ class FeedController extends ChangeNotifier {
     }
   }
 
-  /// Removes posts whose content was blocked or that were voted on while the
-  /// feed is already on screen, and keeps repost filtering in sync with newly
-  /// remembered thumbnails or changed repost settings.
+  /// Removes posts whose content was blocked and keeps vote and repost
+  /// filtering in sync with changes made while the feed is already on screen.
   void _onAppChanged() {
     final nextTitles = app.settings.blockedTitles;
     final nextInterests = app.settings.blockedInterests;
@@ -192,7 +198,7 @@ class FeedController extends ChangeNotifier {
     if (!filterSeen) return;
     final token = ++_repostSyncToken;
     try {
-      _seen = await app.db.seenIds();
+      _seen = await app.seenPostIds();
       await _loadFingerprints();
     } catch (e) {
       logError('repost sync error [$key]: $e');
@@ -223,14 +229,7 @@ class FeedController extends ChangeNotifier {
   }
 
   Future<void> _reloadVotes() async {
-    final voted = await app.db.votedPostIds();
-    _voted = voted;
-    if (!filterVoted) return;
-    final before = posts.length;
-    posts.removeWhere(_isVoted);
-    if (posts.length == before) return;
-    await app.db.saveFeed(key, posts, cursor, didEnd);
-    notifyListeners();
+    _voted = await app.db.votedPostIds();
   }
 
   bool _isVoted(Post p) => p.voteState != 0 || _voted.contains(p.id);
@@ -266,7 +265,9 @@ class FeedController extends ChangeNotifier {
   bool _allowed(Post p) {
     if (_blocked.contains(p.creator?.accountId)) return false;
     if (_isBlocked(p)) return false;
-    if (filterSeen && !app.settings.showSeen && _seen.contains(p.id)) {
+    if (filterSeen &&
+        !app.settings.showSeen &&
+        (_seen.contains(p.id) || app.isPostSeen(p.id))) {
       return false;
     }
     if (filterVoted && _isVoted(p)) return false;
@@ -285,23 +286,39 @@ class FeedController extends ChangeNotifier {
   }
 
   var jumpToTopToken = 0;
+  Future<void>? _activeRefresh;
+  int _generation = 0;
 
   Future<void> refresh({bool silent = false, bool jumpToTop = false}) async {
-    if (jumpToTop) jumpToTopToken++;
+    if (jumpToTop) {
+      jumpToTopToken++;
+      refreshingFromTop = true;
+    }
     if (loading) {
       // A refresh cannot start while another request is in flight, but a
       // jump-to-top must still take effect.
       if (jumpToTop) notifyListeners();
-      return;
+      return _activeRefresh ?? Future<void>.value();
     }
+    // Flush pending visibility callbacks so a card that just crossed the seen
+    // threshold is already recorded when we read the seen cache below.
+    VisibilityDetectorController.instance.notifyNow();
     // Keep `loading` true for silent refreshes too: the UI only shows the
     // full-screen spinner when the list is empty, and loadMore() must not run
     // concurrently with a refresh that is replacing posts and the cursor.
     loading = true;
+    refreshingFromTop = jumpToTop;
     error = null;
     if (!silent || jumpToTop) notifyListeners();
+    final refresh = _runRefresh();
+    _activeRefresh = refresh;
+    return refresh;
+  }
+
+  Future<void> _runRefresh() async {
+    final generation = ++_generation;
     try {
-      _seen = await app.db.seenIds();
+      _seen = await app.seenPostIds();
       _blocked = await app.db.blockedUsers();
       _voted = await app.db.votedPostIds();
       _postVoteVersion = app.postVoteVersion;
@@ -312,6 +329,7 @@ class FeedController extends ChangeNotifier {
       _repostRetention = app.settings.repostRetention;
       _repostVersion = app.repostVersion;
       await _loadFingerprints();
+      if (generation != _generation) return;
 
       final collected = <Post>[];
       final ids = <String>{};
@@ -321,28 +339,51 @@ class FeedController extends ChangeNotifier {
 
       do {
         final data = await fetcher(cursor: nextCursor, count: pageSize);
+        if (generation != _generation) return;
+        // The user can keep looking at the old feed while the request is in
+        // flight. Reload the filters now so posts seen or voted on in the
+        // meantime are not brought back by this refresh.
+        _seen = await app.seenPostIds();
+        _voted = await app.db.votedPostIds();
+        if (generation != _generation) return;
         end = (data['didEndOfList'] as num?)?.toInt() == 1;
         nextCursor = data['after']?.toString();
         final candidates = <Post>[];
         for (final post in _parse(data)) {
           if (ids.add(post.id) && _allowed(post)) candidates.add(post);
         }
-        collected.addAll(await _filterReposts(candidates));
+        final allowed = await _filterReposts(candidates);
+        if (generation != _generation) return;
+        // Fingerprinting can await image downloads; re-check before committing.
+        _seen = await app.seenPostIds();
+        _voted = await app.db.votedPostIds();
+        if (generation != _generation) return;
+        for (final post in allowed) {
+          if (_allowed(post)) collected.add(post);
+        }
         rounds++;
       } while (collected.length < pageSize && !end && rounds < 4);
 
+      if (generation != _generation) return;
       posts
         ..clear()
         ..addAll(collected);
       cursor = nextCursor;
       didEnd = end;
+      loadMoreError = null;
       await app.db.saveFeed(key, posts, cursor, didEnd);
     } catch (e) {
-      error = e.toString();
-      logError('feed error [$key]: $e');
+      if (generation == _generation) {
+        error = e.toString();
+        logError('feed error [$key]: $e');
+      }
     } finally {
-      loading = false;
-      notifyListeners();
+      if (generation == _generation) {
+        loading = false;
+        refreshingFromTop = false;
+        _activeRefresh = null;
+        notifyListeners();
+      }
     }
   }
 
@@ -354,6 +395,8 @@ class FeedController extends ChangeNotifier {
   Future<void> loadMore() async {
     if (loadingMore || loading || didEnd) return;
     loadingMore = true;
+    loadMoreError = null;
+    final generation = _generation;
     notifyListeners();
     try {
       var rounds = 0;
@@ -361,6 +404,10 @@ class FeedController extends ChangeNotifier {
       var end = false;
       do {
         final data = await fetcher(cursor: cursor, count: pageSize);
+        if (generation != _generation) return;
+        _seen = await app.seenPostIds();
+        _voted = await app.db.votedPostIds();
+        if (generation != _generation) return;
         final fetched = _parse(data);
         final ids = posts.map((p) => p.id).toSet();
         final candidates = <Post>[];
@@ -368,7 +415,12 @@ class FeedController extends ChangeNotifier {
           if (ids.add(post.id) && _allowed(post)) candidates.add(post);
         }
         final allowed = await _filterReposts(candidates);
+        if (generation != _generation) return;
+        _seen = await app.seenPostIds();
+        _voted = await app.db.votedPostIds();
+        if (generation != _generation) return;
         for (final post in allowed) {
+          if (!_allowed(post)) continue;
           posts.add(post);
           added++;
         }
@@ -386,10 +438,14 @@ class FeedController extends ChangeNotifier {
             !advanced;
       } while (added == 0 && !end && rounds < _loadMoreRounds);
 
+      if (generation != _generation) return;
       didEnd = end;
       await app.db.saveFeed(key, posts, cursor, didEnd);
     } catch (e) {
-      error = e.toString();
+      if (generation == _generation) {
+        loadMoreError = e.toString();
+        logError('load more error [$key]: $e');
+      }
     } finally {
       loadingMore = false;
       notifyListeners();
@@ -436,12 +492,12 @@ class FeedController extends ChangeNotifier {
     await app.recordPostVote(post.id, score);
     if (score == 0) {
       _voted.remove(post.id);
-      return;
+    } else {
+      _voted.add(post.id);
     }
-    _voted.add(post.id);
-    if (!filterVoted || !posts.remove(post)) return;
+    // Keep the card on screen; the updated vote is persisted so the post is
+    // skipped the next time the feed is refreshed.
     await app.db.saveFeed(key, posts, cursor, didEnd);
-    notifyListeners();
   }
 
   Future<void> reloadBlocks() async {

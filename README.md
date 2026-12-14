@@ -21,7 +21,7 @@ Minimal, ad-free 9GAG feed client for Android and iOS, rebuilt as a Flutter app.
 
 - **Picks up exactly where you left off.** Every feed remembers its scroll position and caches its posts locally, so coming back to it — after switching tabs or restarting the app — lands you where you stopped with content already on screen: no spinner, no scrolling to find your place again. A cache older than 10 minutes is updated quietly in the background on open.
 - **No surprise refreshes.** The feed never reloads under your finger and nothing refreshes on a timer while you read. Pull-to-refresh is optional, and double-tapping the active tab asks *“Do you want to refresh feed?”* before it clears your place and jumps to the top.
-- **Seen once, gone everywhere.** Posts you scroll past are stored in an on-device seen cache once more than half the card is visible. A post seen in Home is filtered out of Top, Trending and Fresh too, and a refresh keeps paging until it finds posts you have not seen instead of showing the same list again. Voting hides a post too: upvoted and downvoted cards leave the main feeds immediately and stay hidden across restarts (tag pages still show them).
+- **Seen once, gone everywhere.** Posts you scroll past are stored in an on-device seen cache once more than half the card is visible. A post seen in Home is filtered out of Top, Trending and Fresh too, and a refresh keeps paging until it finds posts you have not seen instead of showing the same list again. Voting works the same way on refresh: upvoted and downvoted cards stay in place while you read, then are skipped when the main feeds are refreshed and stay hidden across restarts (tag pages still show them).
 - **Reposts, caught by the thumbnail.** Thumbnails of posts you have seen are fingerprinted on-device, and reposts with a matching image are skipped even when another user posted them. Repost memory defaults to 90 days and can be set from 30 days to a year, or turned off, in Settings → Feed.
 - **Fast and battery-friendly.** No polling, no background workers, no analytics or ad SDKs. Android traffic runs through native OkHttp with connection reuse, lists build lazily, scroll saving is debounced, only one inline video plays at a time, off-screen players are paused and disposed, and caches stay bounded (80 MB / 300 images in memory, 250 images on disk).
 - **Recents, without saving.** Every post you scroll past is kept in a local Recents list, so you can find it again even if you never upvoted or saved it.
@@ -70,9 +70,9 @@ without a connection. Comments, search and fresh pages need the network.
 Once more than half of a post card is visible, its ID goes into a local seen
 cache, and its thumbnail is fingerprinted so matching reposts from other
 users are hidden too. Home, Top, Trending and Fresh all filter against that
-one cache, and posts you upvote or downvote are removed from those feeds as
-well. Tag pages, search, profiles, Saved and Recents intentionally still show
-seen and voted posts. Turn filtering off with Settings → Show seen posts, or
+one cache, and posts you upvote or downvote are skipped when those feeds
+refresh as well. Tag pages, search, profiles, Saved and Recents intentionally
+still show seen and voted posts. Turn filtering off with Settings → Show seen posts, or
 clear the history and repost memory in Settings → Feed.
 
 **What data leaves my device?**

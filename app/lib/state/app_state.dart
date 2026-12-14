@@ -71,8 +71,8 @@ class AppState extends ChangeNotifier {
   /// in-flight profile refresh cannot overwrite the optimistic toggle state.
   int _contentPreferencesVersion = 0;
 
-  /// Incremented whenever a post vote is stored locally, so open feeds can
-  /// drop posts the user just voted on.
+  /// Incremented whenever a post vote is stored locally, so open feeds keep
+  /// their vote filter in sync for future refreshed pages.
   int _postVoteVersion = 0;
   int get postVoteVersion => _postVoteVersion;
 
@@ -80,6 +80,22 @@ class AppState extends ChangeNotifier {
   /// so open feeds can drop reposts that are already in their lists.
   int _repostVersion = 0;
   int get repostVersion => _repostVersion;
+
+  /// Post ids recorded as seen this session. Kept in memory synchronously so a
+  /// refresh never races the database write and lets an already-visible post
+  /// slip back into the feed.
+  final Set<String> _seenThisSession = <String>{};
+
+  /// Whether [postId] was recorded as seen in this session.
+  bool isPostSeen(String postId) => _seenThisSession.contains(postId);
+
+  /// Every post id in the seen cache, including posts recorded this session
+  /// whose database write may still be in flight.
+  Future<Set<String>> seenPostIds() async {
+    final ids = await db.seenIds();
+    ids.addAll(_seenThisSession);
+    return ids;
+  }
 
   Future<void> init() async {
     prefs = await SharedPreferences.getInstance();
@@ -711,6 +727,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> clearSeen() async {
+    _seenThisSession.clear();
     await db.clearSeen();
     _repostVersion++;
     notifyListeners();
@@ -719,6 +736,8 @@ class AppState extends ChangeNotifier {
   /// Records [post] as seen and remembers its thumbnail fingerprint so later
   /// reposts of the same image can be hidden from the feeds.
   Future<void> recordSeen(Post post) async {
+    if (post.id.isEmpty) return;
+    _seenThisSession.add(post.id);
     await db.addSeen(post);
     final hash = await fingerprinter.fingerprint(post);
     if (hash == null) return;
@@ -727,8 +746,9 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Records the active vote on [postId] locally so the main feeds can hide
-  /// posts the user already upvoted or downvoted. A zero vote clears it.
+  /// Records the active vote on [postId] locally so the main feeds skip posts
+  /// the user already upvoted or downvoted when they refresh. A zero vote
+  /// clears it.
   Future<void> recordPostVote(String postId, int score) async {
     if (postId.isEmpty) return;
     await db.setPostVote(postId, score);

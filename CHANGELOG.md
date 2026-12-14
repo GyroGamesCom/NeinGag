@@ -4,6 +4,21 @@ All notable changes to NeinGag are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- Upvoted and downvoted posts stay on screen until the main feed is refreshed
+  instead of disappearing immediately. They are still skipped on refresh and
+  remembered locally across restarts.
+
+### Fixed
+
+- Refreshing the feed from the top no longer flashes the old seen list, and
+  posts seen or voted on while a refresh or load-more request was in flight are
+  filtered out instead of reappearing. Seen tracking also keeps unique keys for
+  feed cards so the same post in several tabs no longer interferes with it.
+
 ## [1.2.0] - 2026-12-14
 
 ### Added

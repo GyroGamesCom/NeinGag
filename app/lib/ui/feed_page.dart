@@ -33,6 +33,9 @@ class FeedPage extends StatefulWidget {
 class _FeedPageState extends State<FeedPage> {
   final ScrollController _scroll = ScrollController();
   bool _restored = false;
+  bool _autoLoadScheduled = false;
+  bool _jumpToTopPending = false;
+  bool _jumpToTopScheduled = false;
   int _jumpToTopToken = 0;
   Timer? _saveTimer;
 
@@ -59,10 +62,8 @@ class _FeedPageState extends State<FeedPage> {
     if (c.jumpToTopToken != _jumpToTopToken) {
       _jumpToTopToken = c.jumpToTopToken;
       _restored = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!_scroll.hasClients) return;
-        _scroll.jumpTo(0);
-      });
+      _jumpToTopPending = true;
+      _scheduleJumpToTop();
     }
     if (!_restored && c.posts.isNotEmpty && c.savedOffset > 0) {
       _restored = true;
@@ -72,6 +73,43 @@ class _FeedPageState extends State<FeedPage> {
         _scroll.jumpTo(math.min(c.savedOffset, max));
       });
     }
+    if (_jumpToTopPending) _scheduleJumpToTop();
+    _scheduleAutoLoadMore();
+  }
+
+  void _scheduleJumpToTop() {
+    if (!_jumpToTopPending || _jumpToTopScheduled) return;
+    _jumpToTopScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _jumpToTopScheduled = false;
+      if (!mounted || !_scroll.hasClients) return;
+      _jumpToTopPending = false;
+      _scroll.jumpTo(0);
+    });
+  }
+
+  /// Keeps requesting pages while the bottom of the list is in view. The
+  /// controller intentionally bounds how many filtered pages one call may
+  /// fetch, so when the user is already parked at the bottom (for example
+  /// after scrolling past many already-seen posts) nothing else would trigger
+  /// the next call and the loader would spin forever.
+  void _scheduleAutoLoadMore() {
+    if (_autoLoadScheduled) return;
+    if (c.loading || c.loadingMore || c.didEnd || c.loadMoreError != null) {
+      return;
+    }
+    _autoLoadScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _autoLoadScheduled = false;
+      if (!mounted || !_scroll.hasClients) return;
+      if (c.loading || c.loadingMore || c.didEnd || c.loadMoreError != null) {
+        return;
+      }
+      final position = _scroll.position;
+      if (position.pixels > position.maxScrollExtent - 700) {
+        c.loadMore();
+      }
+    });
   }
 
   void _onScroll() {
@@ -86,6 +124,25 @@ class _FeedPageState extends State<FeedPage> {
     });
   }
 
+  Widget _loadMoreFooter() {
+    if (c.loadMoreError != null) {
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Center(
+          child: TextButton.icon(
+            onPressed: c.loadMore,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Could not load more. Tap to retry'),
+          ),
+        ),
+      );
+    }
+    return const Padding(
+      padding: EdgeInsets.all(24),
+      child: Center(child: CircularProgressIndicator()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pullToRefresh = context.select<AppState, bool>(
@@ -96,7 +153,7 @@ class _FeedPageState extends State<FeedPage> {
       builder: (context, _) {
         final bottomClearance = FloatingTabBar.overlayHeight(context) + 16;
         final topClearance = widget.topClearance;
-        if (c.loading && c.posts.isEmpty) {
+        if (c.loading && (c.posts.isEmpty || c.refreshingFromTop)) {
           return const Center(child: CircularProgressIndicator());
         }
         if (c.error != null && c.posts.isEmpty) {
@@ -122,16 +179,15 @@ class _FeedPageState extends State<FeedPage> {
               : empty;
         }
 
+        _scheduleAutoLoadMore();
+        _scheduleJumpToTop();
         final list = ListView.builder(
           controller: _scroll,
           padding: EdgeInsets.only(top: topClearance, bottom: bottomClearance),
           itemCount: c.posts.length + (c.didEnd ? 0 : 1),
           itemBuilder: (context, index) {
             if (index >= c.posts.length) {
-              return const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: CircularProgressIndicator()),
-              );
+              return _loadMoreFooter();
             }
             final post = c.posts[index];
             return PostCard(

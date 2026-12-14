@@ -52,6 +52,12 @@ class PostCard extends StatefulWidget {
 
 class _PostCardState extends State<PostCard> {
   final _videoKey = GlobalKey<GagVideoPlayerState>();
+
+  // VisibilityDetector tracks instances globally by key, so keys must be
+  // unique across every mounted feed card (the same post can exist in several
+  // feed tabs at once).
+  final Key _seenVisibilityKey = UniqueKey();
+  final Key _videoVisibilityKey = UniqueKey();
   bool _saved = false;
   bool _revealNsfw = false;
   bool _seenReported = false;
@@ -437,7 +443,7 @@ class _PostCardState extends State<PostCard> {
     );
     if (!widget.trackSeen) return card;
     return VisibilityDetector(
-      key: ValueKey('seen-${post.id}'),
+      key: _seenVisibilityKey,
       onVisibilityChanged: (info) {
         if (!_seenReported && info.visibleFraction > 0.55) {
           _seenReported = true;
@@ -630,7 +636,7 @@ class _PostCardState extends State<PostCard> {
 
     if (video != null) {
       return VisibilityDetector(
-        key: ValueKey('feed-video-${post.id}'),
+        key: _videoVisibilityKey,
         onVisibilityChanged: _onVideoVisibility,
         child: MultiTapDetector(
           onTap: _openDetail,

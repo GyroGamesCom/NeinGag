@@ -18,6 +18,26 @@ void main() {
     expect(post.interests, ['relationship', 'memes']);
   });
 
+  test('serialises the current vote state', () {
+    final post = Post.fromJson({
+      'id': 'abc',
+      'title': 'A post',
+      'url': 'https://9gag.com/gag/abc',
+      'isVoted': 0,
+      'upVoteCount': 2,
+      'downVoteCount': 1,
+    });
+    post
+      ..voteState = 1
+      ..upVotes = 3;
+
+    final restored = Post.fromJson(post.toJson());
+
+    expect(restored.voteState, 1);
+    expect(restored.upVotes, 3);
+    expect(restored.downVotes, 1);
+  });
+
   test('recognises posts written by the signed-in account', () {
     final post = Post.fromJson({
       'id': 'abc',

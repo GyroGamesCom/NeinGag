@@ -29,6 +29,7 @@ class _FakeDb extends FakeLocalDb {
   Set<String> seen = {};
   Set<String> voted = {};
   Map<String, ({int hash, int seenAt})> fingerprints = {};
+  CachedFeed? cached;
   List<Post> savedPosts = [];
   String? savedCursor;
   bool savedEnd = false;
@@ -80,7 +81,7 @@ class _FakeDb extends FakeLocalDb {
   }
 
   @override
-  Future<CachedFeed?> loadFeed(String key) async => null;
+  Future<CachedFeed?> loadFeed(String key) async => cached;
 
   @override
   Future<void> saveFeed(
@@ -96,6 +97,16 @@ class _FakeDb extends FakeLocalDb {
 
   @override
   Future<double> loadScroll(String key) async => 0;
+}
+
+class _SlowSeenDb extends _FakeDb {
+  final gate = Completer<void>();
+
+  @override
+  Future<void> addSeen(Post post) async {
+    await gate.future;
+    await super.addSeen(post);
+  }
 }
 
 class _FakeApi extends Api {
@@ -191,6 +202,207 @@ void main() {
       expect(db.savedEnd, isFalse);
     },
   );
+
+  test(
+    'loadMore leaves didEnd false and advances the cursor when the round cap '
+    'is reached, so the next call can continue',
+    () async {
+      final db = _FakeDb()..seen = {for (var n = 1; n <= 20; n++) '$n'};
+      final app = _FakeApp(db);
+      final pages = <String, Map<String, dynamic>>{
+        '': _page(1, 2, '2'),
+        '2': _page(3, 4, '4'),
+        '4': _page(5, 6, '6'),
+        '6': _page(7, 8, '8'),
+        '8': _page(9, 10, '10'),
+        '10': _page(11, 12, '12'),
+        '12': _page(13, 14, '14'),
+        '14': _page(15, 16, '16'),
+        '16': _page(17, 18, '18'),
+        '18': _page(19, 20, '20'),
+        '20': _page(21, 22, '22'),
+      };
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) async => pages[cursor ?? '']!,
+      );
+
+      await controller.init();
+      expect(controller.posts, isEmpty);
+      expect(controller.cursor, '8');
+
+      await controller.loadMore();
+      expect(controller.posts, isEmpty);
+      expect(controller.cursor, '16');
+      expect(controller.didEnd, isFalse);
+      expect(controller.loadingMore, isFalse);
+      expect(controller.loadMoreError, isNull);
+
+      await controller.loadMore();
+      expect(controller.posts.map((p) => p.id), ['21', '22']);
+      expect(controller.cursor, '22');
+    },
+  );
+
+  test(
+    'loadMore failure keeps loaded posts and exposes a retryable error',
+    () async {
+      final db = _FakeDb();
+      final app = _FakeApp(db);
+      var fail = false;
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        pageSize: 2,
+        fetcher: ({cursor, required count}) async {
+          if (cursor == '2' && fail) throw Exception('offline');
+          return cursor == null ? _page(1, 2, '2') : _page(3, 4, '4', end: 1);
+        },
+      );
+
+      await controller.init();
+      expect(controller.posts.map((p) => p.id), ['1', '2']);
+
+      fail = true;
+      await controller.loadMore();
+      expect(controller.posts.map((p) => p.id), ['1', '2']);
+      expect(controller.didEnd, isFalse);
+      expect(controller.loadingMore, isFalse);
+      expect(controller.loadMoreError, contains('offline'));
+
+      fail = false;
+      await controller.loadMore();
+      expect(controller.posts.map((p) => p.id), ['1', '2', '3', '4']);
+      expect(controller.loadMoreError, isNull);
+      expect(controller.didEnd, isTrue);
+    },
+  );
+
+  test('refresh skips posts seen while its request is in flight', () async {
+    final db = _FakeDb();
+    final app = _FakeApp(db);
+    final request = Completer<Map<String, dynamic>>();
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      fetcher: ({cursor, required count}) => request.future,
+    );
+
+    final refreshing = controller.refresh();
+    await Future<void>.delayed(Duration.zero);
+    await app.recordSeen(Post.fromJson(_postJson(1)));
+    request.complete(_page(1, 3, '3', end: 1));
+    await refreshing;
+
+    expect(controller.posts.map((p) => p.id), ['2', '3']);
+  });
+
+  test(
+    'jump-to-top refresh during a silent refresh filters newly seen posts',
+    () async {
+      final db = _FakeDb();
+      final app = _FakeApp(db);
+      final request = Completer<Map<String, dynamic>>();
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) => request.future,
+      );
+
+      final silent = controller.refresh(silent: true);
+      await Future<void>.delayed(Duration.zero);
+      await app.recordSeen(Post.fromJson(_postJson(1)));
+      final jump = controller.refresh(jumpToTop: true);
+      expect(controller.refreshingFromTop, isTrue);
+      expect(controller.jumpToTopToken, 1);
+
+      request.complete(_page(1, 2, '2', end: 1));
+      await jump;
+      await silent;
+
+      expect(controller.posts.map((p) => p.id), ['2']);
+      expect(controller.refreshingFromTop, isFalse);
+      expect(controller.loading, isFalse);
+    },
+  );
+
+  test(
+    'refresh excludes a post marked seen before its database write finishes',
+    () async {
+      final db = _SlowSeenDb();
+      final app = _FakeApp(db);
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) async => _page(1, 2, '2', end: 1),
+      );
+
+      unawaited(app.recordSeen(Post.fromJson(_postJson(1))));
+      await controller.refresh();
+
+      expect(controller.posts.map((p) => p.id), ['2']);
+      db.gate.complete();
+      await pumpEventQueue();
+    },
+  );
+
+  test('loadMore skips posts seen while its request is in flight', () async {
+    final db = _FakeDb();
+    final app = _FakeApp(db);
+    final nextPage = Completer<Map<String, dynamic>>();
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      pageSize: 2,
+      fetcher: ({cursor, required count}) =>
+          cursor == null ? Future.value(_page(1, 2, '2')) : nextPage.future,
+    );
+
+    await controller.init();
+    final loading = controller.loadMore();
+    await Future<void>.delayed(Duration.zero);
+    await app.recordSeen(Post.fromJson(_postJson(3)));
+    nextPage.complete(_page(3, 4, '4', end: 1));
+    await loading;
+
+    expect(controller.posts.map((p) => p.id), ['1', '2', '4']);
+  });
+
+  test('refresh discards an older loadMore result still in flight', () async {
+    final db = _FakeDb();
+    final app = _FakeApp(db);
+    final oldPage = Completer<Map<String, dynamic>>();
+    var calls = 0;
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      pageSize: 2,
+      fetcher: ({cursor, required count}) {
+        calls++;
+        if (calls == 1) return Future.value(_page(1, 2, '2'));
+        if (calls == 2) return oldPage.future;
+        return Future.value(_page(5, 6, '6', end: 1));
+      },
+    );
+
+    await controller.init();
+    final loadingMore = controller.loadMore();
+    await Future<void>.delayed(Duration.zero);
+    await controller.refresh();
+
+    expect(controller.posts.map((p) => p.id), ['5', '6']);
+    expect(controller.cursor, '6');
+    expect(controller.didEnd, isTrue);
+
+    oldPage.complete(_page(3, 4, '4'));
+    await loadingMore;
+
+    expect(controller.posts.map((p) => p.id), ['5', '6']);
+    expect(controller.cursor, '6');
+    expect(controller.didEnd, isTrue);
+    expect(controller.loadingMore, isFalse);
+  });
 
   test('jumpToTop takes effect even while a refresh is in flight', () async {
     final db = _FakeDb();
@@ -404,7 +616,7 @@ void main() {
     expect(controller.posts.map((p) => p.id), ['1', '2', '3', '4']);
   });
 
-  test('voting removes the post and persists the vote', () async {
+  test('voting keeps the post until the next refresh', () async {
     SharedPreferences.setMockInitialValues({});
     final db = _FakeDb();
     final api = _FakeApi(await SharedPreferences.getInstance());
@@ -418,16 +630,56 @@ void main() {
     await controller.init();
     await controller.vote(controller.posts[1], 1);
 
-    expect(controller.posts.map((p) => p.id), ['1', '3']);
+    expect(controller.posts.map((p) => p.id), ['1', '2', '3']);
+    expect(controller.posts[1].voteState, 1);
+    expect(controller.posts[1].upVotes, 3);
     expect(db.voted, {'2'});
-    expect(db.savedPosts.map((p) => p.id), ['1', '3']);
+    expect(db.savedPosts.map((p) => p.id), ['1', '2', '3']);
+    expect(db.savedPosts[1].voteState, 1);
     expect(api.votes, [('2', 1)]);
+
+    await controller.refresh();
+
+    expect(controller.posts.map((p) => p.id), ['1', '3']);
 
     await controller.vote(controller.posts[0], -1);
 
-    expect(controller.posts.map((p) => p.id), ['3']);
+    expect(controller.posts.map((p) => p.id), ['1', '3']);
     expect(db.voted, {'1', '2'});
     expect(api.votes, [('2', 1), ('1', -1)]);
+
+    await controller.refresh();
+
+    expect(controller.posts.map((p) => p.id), ['3']);
+  });
+
+  test('restored feed cache keeps voted posts until refresh', () async {
+    final db = _FakeDb()..voted = {'2'};
+    db.cached = CachedFeed(
+      posts: [
+        Post.fromJson(_postJson(1)),
+        Post.fromJson({..._postJson(2), 'isVoted': 1}),
+        Post.fromJson(_postJson(3)),
+      ],
+      after: '3',
+      didEnd: true,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    final app = _FakeApp(db);
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      fetcher: ({cursor, required count}) async => _page(1, 3, '3', end: 1),
+    );
+
+    await controller.init();
+
+    expect(controller.posts.map((p) => p.id), ['1', '2', '3']);
+    expect(controller.posts[1].voteState, 1);
+
+    await controller.refresh();
+
+    expect(controller.posts.map((p) => p.id), ['1', '3']);
   });
 
   test('a failed vote keeps the post and does not remember the vote', () async {
@@ -452,7 +704,7 @@ void main() {
     expect(db.voted, isEmpty);
   });
 
-  test('a vote recorded outside the feed removes the post live', () async {
+  test('a vote recorded outside the feed stays until refresh', () async {
     final db = _FakeDb();
     final app = _FakeApp(db);
     final controller = FeedController(
@@ -465,8 +717,11 @@ void main() {
     await app.recordPostVote('2', 1);
     await Future<void>.delayed(Duration.zero);
 
+    expect(controller.posts.map((p) => p.id), ['1', '2', '3']);
+
+    await controller.refresh();
+
     expect(controller.posts.map((p) => p.id), ['1', '3']);
-    expect(db.savedPosts.map((p) => p.id), ['1', '3']);
   });
 
   group('repost filtering', () {
