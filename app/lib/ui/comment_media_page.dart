@@ -1,9 +1,11 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 
 import '../core/image_cache.dart';
 import '../models/models.dart';
+import '../state/app_state.dart';
 import 'media_player.dart';
 
 /// Opens [comment]'s image or video in the fullscreen viewer.
@@ -283,6 +285,7 @@ class _CommentMediaPageState extends State<CommentMediaPage> {
             GagVideoPlayer(
               url: widget.comment.mediaVideoUrl,
               autoPlay: true,
+              soundEnabled: context.watch<AppState>().settings.videoSound,
               fallbackImageUrl: fallback.isEmpty ? null : fallback,
               safeBottom: true,
               // Pause a feed video that is still playing behind the thread.

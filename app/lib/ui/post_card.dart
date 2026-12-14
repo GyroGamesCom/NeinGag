@@ -591,6 +591,9 @@ class _PostCardState extends State<PostCard> {
     final safeBrowsing = context.select<AppState, bool>(
       (app) => app.settings.safeBrowsing,
     );
+    final videoSound = context.select<AppState, bool>(
+      (app) => app.settings.videoSound,
+    );
     if (post.nsfw && safeBrowsing) {
       return SizedBox(
         height: 200,
@@ -637,6 +640,7 @@ class _PostCardState extends State<PostCard> {
                     key: _videoKey,
                     url: video,
                     autoPlay: false,
+                    soundEnabled: videoSound,
                     showControls: true,
                     fallbackImageUrl: image,
                     feedMode: true,

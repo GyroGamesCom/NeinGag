@@ -486,6 +486,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
                     autoPlay:
                         settings.autoplayVideos &&
                         _stage != _ViewerStage.comments,
+                    soundEnabled: settings.videoSound,
                     fallbackImageUrl: post.imageUrl,
                     initialPosition: _index == _startIndex
                         ? widget.initialVideoPosition

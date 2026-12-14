@@ -238,6 +238,16 @@ class _SettingsPageState extends State<SettingsPage> {
                     onChanged: app.setAutoplayVideos,
                   ),
                   SettingsSwitch(
+                    icon: s.videoSound
+                        ? Icons.volume_up_rounded
+                        : Icons.volume_off_rounded,
+                    color: _cMedia,
+                    title: 'Video sound',
+                    subtitle: 'Play audio from videos',
+                    value: s.videoSound,
+                    onChanged: app.setVideoSound,
+                  ),
+                  SettingsSwitch(
                     icon: Icons.slideshow_rounded,
                     color: _cMedia,
                     title: 'Keep playing in comments',

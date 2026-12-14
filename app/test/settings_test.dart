@@ -88,6 +88,18 @@ void main() {
     expect(reloaded.autoHideTabBar, isFalse);
   });
 
+  test('video sound is off by default and persists when turned on', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsStore();
+    await settings.load();
+    expect(settings.videoSound, isFalse);
+
+    await settings.setVideoSound(true);
+    final reloaded = SettingsStore();
+    await reloaded.load();
+    expect(reloaded.videoSound, isTrue);
+  });
+
   test('dim screen is automatic by default and follows dark mode', () async {
     SharedPreferences.setMockInitialValues({});
     final settings = SettingsStore();

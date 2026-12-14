@@ -19,6 +19,7 @@ class SettingsStore extends ChangeNotifier {
   static const _kDimScreenMode = 'setting_dim_screen_mode';
   static const _kShowSeen = 'setting_show_seen';
   static const _kAutoplay = 'setting_autoplay_videos';
+  static const _kVideoSound = 'setting_video_sound';
   static const _kKeepVideoPlaying = 'setting_keep_video_playing';
   static const _kDoubleTapFullscreen = 'setting_double_tap_fullscreen';
   static const _kFullscreenOverlay = 'setting_fullscreen_overlay';
@@ -71,6 +72,10 @@ class SettingsStore extends ChangeNotifier {
   DimScreenMode dimScreenMode = DimScreenMode.automatic;
   bool showSeen = false;
   bool autoplayVideos = true;
+
+  /// Play audio from videos. Off by default so feed videos start silently
+  /// until the user turns sound on from the top bar or settings.
+  bool videoSound = false;
   bool keepVideoPlaying = true;
   bool doubleTapFullscreen = true;
   bool fullscreenOverlay = false;
@@ -237,6 +242,7 @@ class SettingsStore extends ChangeNotifier {
     }
     showSeen = prefs.getBool(_kShowSeen) ?? false;
     autoplayVideos = prefs.getBool(_kAutoplay) ?? true;
+    videoSound = prefs.getBool(_kVideoSound) ?? false;
     keepVideoPlaying = prefs.getBool(_kKeepVideoPlaying) ?? true;
     doubleTapFullscreen = prefs.getBool(_kDoubleTapFullscreen) ?? true;
     fullscreenOverlay = prefs.getBool(_kFullscreenOverlay) ?? false;
@@ -394,6 +400,13 @@ class SettingsStore extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kAutoplay, value);
+  }
+
+  Future<void> setVideoSound(bool value) async {
+    videoSound = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kVideoSound, value);
   }
 
   Future<void> setKeepVideoPlaying(bool value) async {

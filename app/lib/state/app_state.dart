@@ -380,6 +380,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setVideoSound(bool value) async {
+    await settings.setVideoSound(value);
+    notifyListeners();
+  }
+
   Future<void> setKeepVideoPlaying(bool value) async {
     await settings.setKeepVideoPlaying(value);
     notifyListeners();

@@ -275,6 +275,20 @@ class _RootShellState extends State<RootShell>
     }
   }
 
+  Future<void> _toggleVideoSound() async {
+    final app = context.read<AppState>();
+    final next = !app.settings.videoSound;
+    await app.setVideoSound(next);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(next ? 'Video sound on' : 'Video sound off'),
+          duration: const Duration(seconds: 1),
+        ),
+      );
+    }
+  }
+
   Future<void> _toggleDimScreen() async {
     final app = context.read<AppState>();
     final darkThemeActive = Theme.of(context).brightness == Brightness.dark;
@@ -355,6 +369,7 @@ class _RootShellState extends State<RootShell>
                 app: app,
                 onToggleDimScreen: _toggleDimScreen,
                 onToggleAutoplay: _toggleAutoplay,
+                onToggleVideoSound: _toggleVideoSound,
                 onSearch: () => _open(const SearchPage()),
                 onNotifications: () => _open(const NotificationsPage()),
                 onProfile: () => _open(const ProfilePage()),

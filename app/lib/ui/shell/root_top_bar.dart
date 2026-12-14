@@ -19,6 +19,7 @@ class RootTopBar extends StatelessWidget {
     required this.app,
     required this.onToggleDimScreen,
     required this.onToggleAutoplay,
+    required this.onToggleVideoSound,
     required this.onSearch,
     required this.onNotifications,
     required this.onProfile,
@@ -37,6 +38,7 @@ class RootTopBar extends StatelessWidget {
   final AppState app;
   final VoidCallback onToggleDimScreen;
   final VoidCallback onToggleAutoplay;
+  final VoidCallback onToggleVideoSound;
   final VoidCallback onSearch;
   final VoidCallback onNotifications;
   final VoidCallback onProfile;
@@ -101,6 +103,17 @@ class RootTopBar extends StatelessWidget {
                             : Icons.play_circle_outline,
                       ),
                       onPressed: onToggleAutoplay,
+                    ),
+                    IconButton(
+                      tooltip: app.settings.videoSound
+                          ? 'Turn video sound off'
+                          : 'Turn video sound on',
+                      icon: Icon(
+                        app.settings.videoSound
+                            ? Icons.volume_up
+                            : Icons.volume_off,
+                      ),
+                      onPressed: onToggleVideoSound,
                     ),
                     IconButton(
                       tooltip: 'Search',

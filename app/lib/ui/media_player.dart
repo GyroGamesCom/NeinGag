@@ -99,6 +99,7 @@ class GagVideoPlayer extends StatefulWidget {
     super.key,
     required this.url,
     this.autoPlay = true,
+    this.soundEnabled = false,
     this.loop = false,
     this.showControls = true,
     this.fallbackImageUrl,
@@ -114,6 +115,10 @@ class GagVideoPlayer extends StatefulWidget {
 
   final String url;
   final bool autoPlay;
+
+  /// Whether audio should be audible. Shared controllers keep this in sync
+  /// across every surface showing the same video.
+  final bool soundEnabled;
   final bool loop;
   final bool showControls;
   final String? fallbackImageUrl;
@@ -154,6 +159,8 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
   bool get isPlaying => _controller?.value.isPlaying ?? false;
   Duration get position => _controller?.value.position ?? Duration.zero;
 
+  double get _volume => widget.soundEnabled ? 1.0 : 0.0;
+
   @override
   void initState() {
     super.initState();
@@ -166,11 +173,23 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
     if (shared.controller.value.isInitialized) {
       // A feed video is being handed over to the fullscreen viewer: keep the
       // exact frame and playback state that is already on screen.
+      shared.controller.setVolume(_volume);
       _listen();
       _initialized = true;
       if (_wantsPlay && !shared.controller.value.isPlaying) play();
     } else {
       _open(shared);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant GagVideoPlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.soundEnabled != widget.soundEnabled) {
+      final controller = _controller;
+      if (controller != null && controller.value.isInitialized) {
+        controller.setVolume(_volume);
+      }
     }
   }
 
@@ -192,6 +211,8 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
           await controller.seekTo(start);
         }
       }
+      if (!mounted) return;
+      await controller.setVolume(_volume);
       if (!mounted) return;
       _listen();
       setState(() => _initialized = true);
