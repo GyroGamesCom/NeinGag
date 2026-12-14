@@ -179,10 +179,13 @@ abstract class ApiBase {
       statusCode = (result?['status'] as num?)?.toInt() ?? 0;
       responseBody = result?['body']?.toString() ?? '';
     } else {
-      final streamed = await _fallback
+      // Bound both receiving the response headers and reading the body. On
+      // iOS a stalled body stream otherwise leaves the request open forever,
+      // which keeps feed pagination spinning on its loader.
+      final response = await _fallback
           .send(request)
+          .then(http.Response.fromStream)
           .timeout(const Duration(seconds: 30));
-      final response = await http.Response.fromStream(streamed);
       statusCode = response.statusCode;
       responseBody = utf8.decode(response.bodyBytes);
     }

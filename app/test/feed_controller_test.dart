@@ -25,6 +25,14 @@ class _FakeFingerprinter implements PostFingerprinter {
   Future<int?> fingerprint(Post post) async => hashes[post.id];
 }
 
+class _HangingFingerprinter implements PostFingerprinter {
+  @override
+  int? cached(Post post) => null;
+
+  @override
+  Future<int?> fingerprint(Post post) => Completer<int?>().future;
+}
+
 class _FakeDb extends FakeLocalDb {
   Set<String> seen = {};
   Set<String> voted = {};
@@ -242,6 +250,37 @@ void main() {
       await controller.loadMore();
       expect(controller.posts.map((p) => p.id), ['21', '22']);
       expect(controller.cursor, '22');
+    },
+  );
+
+  test(
+    'loadMore fails open when repost fingerprinting hangs, so the feed never '
+    'stays stuck on its load-more spinner',
+    () async {
+      final db = _FakeDb()
+        ..fingerprints['seed'] = (
+          hash: 0x5555555555555555,
+          seenAt: DateTime.now().millisecondsSinceEpoch,
+        );
+      final app = _FakeApp(db, fingerprinter: _HangingFingerprinter());
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        pageSize: 2,
+        repostFilterTimeout: const Duration(milliseconds: 20),
+        fetcher: ({cursor, required count}) async => cursor == null
+            ? _page(1, 2, '2')
+            : _page(3, 4, '4', end: 1),
+      );
+
+      await controller.init();
+      expect(controller.posts.map((p) => p.id), ['1', '2']);
+
+      await controller.loadMore();
+      expect(controller.posts.map((p) => p.id), ['1', '2', '3', '4']);
+      expect(controller.loadingMore, isFalse);
+      expect(controller.loadMoreError, isNull);
+      expect(controller.didEnd, isTrue);
     },
   );
 

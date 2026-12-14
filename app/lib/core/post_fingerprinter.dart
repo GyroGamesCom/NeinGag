@@ -23,10 +23,18 @@ abstract interface class PostFingerprinter {
 
 /// Fingerprints thumbnails through the same disk cache that displays them.
 class ImagePostFingerprinter implements PostFingerprinter {
-  ImagePostFingerprinter({CacheManager? cacheManager})
-    : _cacheManager = cacheManager ?? AppImageCache.manager;
+  ImagePostFingerprinter({
+    CacheManager? cacheManager,
+    this.operationTimeout = const Duration(seconds: 8),
+  }) : _cacheManager = cacheManager ?? AppImageCache.manager;
 
   final CacheManager _cacheManager;
+
+  /// Upper bound for one fingerprint, covering the cache lookup, download and
+  /// decode. Keeps a slow CDN or a stalled cache operation from blocking feed
+  /// pagination indefinitely.
+  final Duration operationTimeout;
+
   final LinkedHashMap<String, int> _cache = LinkedHashMap();
   final Map<String, Future<int?>> _inFlight = {};
 
@@ -60,7 +68,20 @@ class ImagePostFingerprinter implements PostFingerprinter {
     }
     final running = _inFlight[url];
     if (running != null) return running;
-    final future = _compute(url).whenComplete(() => _inFlight.remove(url));
+    final future = _compute(url)
+        .timeout(
+          operationTimeout,
+          onTimeout: () {
+            logError('Timed out fingerprinting thumbnail: $url');
+            return null;
+          },
+        )
+        .whenComplete(() {
+          // Do not return the removed future from this callback: it is the
+          // in-flight future being constructed, and whenComplete awaits a
+          // returned Future, which deadlocks it forever.
+          _inFlight.remove(url);
+        });
     _inFlight[url] = future;
     return future;
   }

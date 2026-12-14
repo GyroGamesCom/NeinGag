@@ -18,6 +18,10 @@ All notable changes to NeinGag are documented here. This project follows
   posts seen or voted on while a refresh or load-more request was in flight are
   filtered out instead of reappearing. Seen tracking also keeps unique keys for
   feed cards so the same post in several tabs no longer interferes with it.
+- Infinite scroll no longer gets stuck on the bottom loader after thumbnails
+  are fingerprinted: thumbnail fingerprints no longer deadlock, repost checks
+  time out and fail open, and iOS feed requests also time out while reading
+  the response body.
 
 ## [1.2.0] - 2026-12-14
 

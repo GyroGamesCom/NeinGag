@@ -25,6 +25,7 @@ class FeedController extends ChangeNotifier {
     this.pageSize = 12,
     this.filterSeen = true,
     this.filterVoted = true,
+    this.repostFilterTimeout = const Duration(seconds: 5),
   }) {
     _blockedTitles = Set.of(app.settings.blockedTitles);
     _blockedInterests = Set.of(app.settings.blockedInterests);
@@ -47,6 +48,11 @@ class FeedController extends ChangeNotifier {
   /// Whether posts the user has upvoted or downvoted are hidden on the next
   /// refresh or page load. Main feed tabs hide them; tag pages still show them.
   final bool filterVoted;
+
+  /// Upper bound for one page's repost thumbnail checks. If fingerprinting
+  /// cannot finish in time the page fails open instead of leaving the list
+  /// footer spinning forever.
+  final Duration repostFilterTimeout;
 
   final List<Post> posts = [];
   String? cursor;
@@ -78,6 +84,9 @@ class FeedController extends ChangeNotifier {
   RepostRetention _repostRetention = RepostRetention.days90;
   int _repostVersion = 0;
   int _repostSyncToken = 0;
+  bool _syncingReposts = false;
+  bool _syncRepostsAgain = false;
+  bool _disposed = false;
 
   bool get _repostFilterActive =>
       filterSeen && app.settings.hideReposts && !app.settings.showSeen;
@@ -104,17 +113,27 @@ class FeedController extends ChangeNotifier {
     if (candidates.isEmpty || !_repostFilterActive || _fingerprints.isEmpty) {
       return candidates;
     }
-    final allowed = await Future.wait(
-      candidates.map((post) async {
-        final hash = await app.fingerprinter.fingerprint(post);
-        return hash == null || !_isSeenFingerprint(hash);
-      }),
-    );
-    if (!_repostFilterActive) return candidates;
-    return [
-      for (var i = 0; i < candidates.length; i++)
-        if (allowed[i]) candidates[i],
-    ];
+    try {
+      final allowed = await Future.wait(
+        candidates.map((post) async {
+          final hash =
+              app.fingerprinter.cached(post) ??
+              await app.fingerprinter.fingerprint(post);
+          return hash == null || !_isSeenFingerprint(hash);
+        }),
+      ).timeout(repostFilterTimeout);
+      if (!_repostFilterActive) return candidates;
+      return [
+        for (var i = 0; i < candidates.length; i++)
+          if (allowed[i]) candidates[i],
+      ];
+    } on TimeoutException catch (e) {
+      logError('repost filter timed out [$key]: $e');
+      return candidates;
+    } catch (e) {
+      logError('repost filter error [$key]: $e');
+      return candidates;
+    }
   }
 
   Future<void> init() async {
@@ -194,8 +213,30 @@ class FeedController extends ChangeNotifier {
   /// list. This catches a repost that is on the same page as its original:
   /// both passed the fetch-time check, then seeing the original made its
   /// fingerprint available.
+  ///
+  /// Runs are coalesced so a burst of newly seen posts cannot pile up
+  /// overlapping fingerprint sweeps across all open feed tabs, and thumbnails
+  /// are checked in small batches to avoid saturating the image download
+  /// queue (which feed pagination also needs).
   Future<void> _syncReposts() async {
-    if (!filterSeen) return;
+    if (_disposed) return;
+    if (_syncingReposts) {
+      _syncRepostsAgain = true;
+      return;
+    }
+    _syncingReposts = true;
+    try {
+      do {
+        _syncRepostsAgain = false;
+        await _syncRepostsOnce();
+      } while (_syncRepostsAgain && !_disposed);
+    } finally {
+      _syncingReposts = false;
+    }
+  }
+
+  Future<void> _syncRepostsOnce() async {
+    if (!filterSeen || _disposed) return;
     final token = ++_repostSyncToken;
     try {
       _seen = await app.seenPostIds();
@@ -204,28 +245,39 @@ class FeedController extends ChangeNotifier {
       logError('repost sync error [$key]: $e');
       return;
     }
-    if (token != _repostSyncToken) return;
+    if (_disposed || token != _repostSyncToken) return;
     if (!_repostFilterActive || _fingerprints.isEmpty) return;
     final candidates = posts.where((p) => !_seen.contains(p.id)).toList();
     if (candidates.isEmpty) return;
-    final hashes = await Future.wait(
-      candidates.map((p) => app.fingerprinter.fingerprint(p)),
-    );
-    if (token != _repostSyncToken) return;
-    if (!_repostFilterActive) return;
     final dropIds = <String>{};
-    for (var i = 0; i < candidates.length; i++) {
-      final hash = hashes[i];
-      if (hash != null && _isSeenFingerprint(hash)) {
-        dropIds.add(candidates[i].id);
+    const batchSize = 2;
+    for (var i = 0; i < candidates.length; i += batchSize) {
+      if (_disposed || token != _repostSyncToken) return;
+      final end = i + batchSize < candidates.length
+          ? i + batchSize
+          : candidates.length;
+      final batch = candidates.sublist(i, end);
+      final hashes = await Future.wait(
+        batch.map((p) async {
+          final cached = app.fingerprinter.cached(p);
+          return cached ?? await app.fingerprinter.fingerprint(p);
+        }),
+      );
+      if (_disposed || token != _repostSyncToken) return;
+      for (var j = 0; j < batch.length; j++) {
+        final hash = hashes[j];
+        if (hash != null && _isSeenFingerprint(hash)) {
+          dropIds.add(batch[j].id);
+        }
       }
     }
-    if (dropIds.isEmpty) return;
+    if (_disposed || dropIds.isEmpty) return;
+    if (!_repostFilterActive) return;
     final before = posts.length;
     posts.removeWhere((p) => dropIds.contains(p.id));
     if (posts.length == before) return;
     await app.db.saveFeed(key, posts, cursor, didEnd);
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> _reloadVotes() async {
@@ -236,6 +288,8 @@ class FeedController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _repostSyncToken++;
     app.removeListener(_onAppChanged);
     super.dispose();
   }
