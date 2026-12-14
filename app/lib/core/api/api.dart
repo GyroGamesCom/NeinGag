@@ -157,7 +157,11 @@ abstract class ApiBase {
     int statusCode = 0;
     String responseBody = '';
     if (Platform.isAndroid) {
-      final body = request.bodyBytes.isEmpty
+      // OkHttp requires a non-null body for POST, even when the form is empty
+      // (for example the notification "mark all read" request).
+      final body = request.method == 'POST'
+          ? utf8.decode(request.bodyBytes)
+          : request.bodyBytes.isEmpty
           ? null
           : utf8.decode(request.bodyBytes);
       final headers = Map<String, String>.from(request.headers)

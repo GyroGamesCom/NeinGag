@@ -82,5 +82,17 @@ void main() {
     expect(page.nextKey, 'next_key');
     expect(page.didEndOfList, isFalse);
     expect(page.hasMore, isTrue);
+    expect(page.hasUnread, isTrue);
+  });
+
+  test('reports no unread notifications when the page is empty or read', () {
+    expect(const NotificationsPageData(items: []).hasUnread, isFalse);
+    final read = NotificationsPageData.fromData({
+      'items': [
+        {'id': 'ni_1', 'type': 'UPVOTE', 'timestamp': 1, 'isRead': true},
+      ],
+      'didEndOfList': 1,
+    });
+    expect(read.hasUnread, isFalse);
   });
 }

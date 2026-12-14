@@ -141,6 +141,9 @@ class NotificationsPageData {
 
   bool get hasMore => nextKey.isNotEmpty && !didEndOfList;
 
+  /// Whether the page still contains a notification the user has not read.
+  bool get hasUnread => items.any((item) => !item.isRead);
+
   factory NotificationsPageData.fromData(Map<String, dynamic> data) {
     final items = <NotificationItem>[];
     final raw = data['items'] ?? data['notifications'] ?? data['tags'];

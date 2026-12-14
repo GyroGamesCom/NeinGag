@@ -46,6 +46,13 @@ class _NotificationsPageState extends State<NotificationsPage> {
       setState(() => _loading = false);
       return;
     }
+    // Opening the inbox clears the bell badge, just like the original app.
+    // Do it before loading the list so the badge clears immediately even when
+    // the list request is slow or fails; pull-to-refresh reports it again.
+    if (!_seenReported || !showSpinner) {
+      _seenReported = true;
+      unawaited(app.markNotificationsSeen());
+    }
     setState(() {
       if (showSpinner) _loading = true;
       _error = null;
@@ -60,11 +67,6 @@ class _NotificationsPageState extends State<NotificationsPage> {
         _readIds.clear();
         _nextKey = page.hasMore ? page.nextKey : null;
       });
-      // Opening the inbox clears the bell badge, just like the original app.
-      if (!_seenReported) {
-        _seenReported = true;
-        unawaited(app.markNotificationsSeen());
-      }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {

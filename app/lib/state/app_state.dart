@@ -36,7 +36,10 @@ class AppState extends ChangeNotifier {
   int notificationUnreadCount = 0;
 
   bool _refreshingNotificationBadge = false;
+  bool _notificationRefreshQueued = false;
   int _notificationBadgeVersion = 0;
+  Future<void>? _notificationSeenFuture;
+  int _notificationSeenVersion = -1;
 
   /// Feed videos do not auto-start until the user has started one video in this
   /// app session. After that first play, scrolling to a video starts it.
@@ -130,27 +133,91 @@ class AppState extends ChangeNotifier {
       _setNotificationUnreadCount(0);
       return;
     }
-    if (_refreshingNotificationBadge) return;
+    if (_refreshingNotificationBadge) {
+      // A refresh requested while another one is in flight (for example on
+      // resume) runs once the current one finishes so it cannot be lost.
+      _notificationRefreshQueued = true;
+      return;
+    }
     _refreshingNotificationBadge = true;
-    final version = _notificationBadgeVersion;
     try {
-      final count = await api.notificationUnreadCount();
-      if (!isLoggedIn || version != _notificationBadgeVersion) return;
-      _setNotificationUnreadCount(count);
-    } catch (e) {
-      // The badge is cosmetic; a failed lookup must not break startup.
-      logError('notification badge error: $e');
+      do {
+        _notificationRefreshQueued = false;
+        await _refreshNotificationUnreadCountOnce();
+      } while (_notificationRefreshQueued && isLoggedIn);
     } finally {
       _refreshingNotificationBadge = false;
     }
   }
 
+  Future<void> _refreshNotificationUnreadCountOnce() async {
+    // Do not read the count while a mark-as-seen request is still in flight;
+    // the server may still report the old unread count until it completes.
+    final pendingSeen = _notificationSeenFuture;
+    if (pendingSeen != null &&
+        _notificationSeenVersion == _notificationBadgeVersion) {
+      await pendingSeen;
+    }
+    if (!isLoggedIn) {
+      _setNotificationUnreadCount(0);
+      return;
+    }
+    final version = _notificationBadgeVersion;
+    int count;
+    try {
+      count = await api.notificationUnreadCount();
+    } catch (e) {
+      // The badge is cosmetic; a failed lookup must not break startup.
+      logError('notification badge error: $e');
+      return;
+    }
+    if (!isLoggedIn || version != _notificationBadgeVersion) return;
+    if (count <= 0) {
+      _setNotificationUnreadCount(0);
+      return;
+    }
+
+    // The read-state service can keep counting a notification that was
+    // deleted from the inbox. Check that the inbox still has an unread entry
+    // before showing its badge; an empty/all-read inbox means the count is
+    // stale and should be cleared instead of showing a ghost notification.
+    bool hasUnread;
+    try {
+      final page = await api.notifications();
+      hasUnread = page.hasUnread;
+    } catch (e) {
+      logError('notification badge verification error: $e');
+      if (!isLoggedIn || version != _notificationBadgeVersion) return;
+      _setNotificationUnreadCount(count);
+      return;
+    }
+    if (!isLoggedIn || version != _notificationBadgeVersion) return;
+    if (hasUnread) {
+      _setNotificationUnreadCount(count);
+      return;
+    }
+    unawaited(markNotificationsSeen());
+  }
+
   /// Clears the bell badge and tells the notification service the user has
   /// seen the notifications. Called when the notification screen opens.
   Future<void> markNotificationsSeen() async {
-    _notificationBadgeVersion++;
+    final version = ++_notificationBadgeVersion;
     _setNotificationUnreadCount(0);
     if (!isLoggedIn) return;
+    final future = _ackNotificationsSeen();
+    _notificationSeenFuture = future;
+    _notificationSeenVersion = version;
+    try {
+      await future;
+    } finally {
+      if (identical(_notificationSeenFuture, future)) {
+        _notificationSeenFuture = null;
+      }
+    }
+  }
+
+  Future<void> _ackNotificationsSeen() async {
     try {
       await api.markNotificationsSeen();
     } catch (e) {

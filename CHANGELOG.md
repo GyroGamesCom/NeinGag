@@ -14,6 +14,10 @@ All notable changes to NeinGag are documented here. This project follows
 
 ### Fixed
 
+- The bell badge no longer keeps showing a notification that was already
+  deleted from the inbox. Opening notifications clears it immediately, and
+  refreshes verify that an unread notification still exists before showing a
+  count.
 - Refreshing the feed from the top no longer flashes the old seen list, and
   posts seen or voted on while a refresh or load-more request was in flight are
   filtered out instead of reappearing. Seen tracking also keeps unique keys for
