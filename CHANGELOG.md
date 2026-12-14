@@ -54,6 +54,12 @@ All notable changes to NeinGag are documented here. This project follows
 - Double-tapping a fullscreen photo now zooms in further (1.3× to 2.6×)
   instead of zooming out and closing the viewer; double-tap again to return to
   the resting zoom.
+- Swiping down or right closes the fullscreen media viewer once the photo is
+  zoomed back out, and zooming out by pinch also restores swipe-for-next-post
+  instead of leaving the viewer stuck in its zoomed gesture state.
+- Double-tapping an already fullscreen picture now opens directly at the 2.6×
+  zoom, and the resting 1.3× fullscreen photo can be panned instead of being
+  locked in place.
 - Swiping left in the fullscreen viewer no longer skips to the next post while
   a photo is zoomed in; the drag pans the picture instead.
 - Swipe for next post keeps working for every post in a row instead of only

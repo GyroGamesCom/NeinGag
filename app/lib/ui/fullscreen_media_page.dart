@@ -8,6 +8,7 @@ import '../models/models.dart';
 import '../state/app_state.dart';
 import 'horizontal_swipe_detector.dart';
 import 'media_player.dart';
+import 'vertical_swipe_detector.dart';
 
 /// The posts that can be shown in the fullscreen viewer (photos, videos and
 /// GIFs). Text-only posts are skipped so a swipe never lands on blank media.
@@ -30,16 +31,29 @@ class FullscreenMediaPage extends StatefulWidget {
     super.key,
     required this.posts,
     this.initialIndex = 0,
+    this.initialScale,
     this.showOverlay = false,
     this.initialVideoPosition,
     this.onPositionChanged,
     this.onIndexChanged,
   });
 
+  /// Fullscreen photos open slightly enlarged so the picture feels edge to
+  /// edge. Anything beyond this scale is the user zooming in on the picture.
+  static const double restingPhotoScale = 1.3;
+
+  /// Scale a double-tap zooms to from the resting photo scale. Tapping again
+  /// returns to [restingPhotoScale], so the viewer stays open while zoomed.
+  static const double zoomedPhotoScale = 2.6;
+
   /// Posts shown by the viewer, in feed order. The current one is at
   /// [initialIndex]; swiping left advances to the next entry.
   final List<Post> posts;
   final int initialIndex;
+
+  /// Optional starting zoom for the first photo. Defaults to
+  /// [restingPhotoScale]; use [zoomedPhotoScale] to open already zoomed in.
+  final double? initialScale;
 
   /// Shows the top back/title overlay. Off by default for an unobstructed view.
   final bool showOverlay;
@@ -55,14 +69,9 @@ class FullscreenMediaPage extends StatefulWidget {
 
 class _FullscreenMediaPageState extends State<FullscreenMediaPage>
     with SingleTickerProviderStateMixin {
-  /// Fullscreen photos open slightly enlarged so the picture feels edge to
-  /// edge. Anything beyond this scale is the user zooming in on the picture.
-  static const _photoRestingScale = 1.3;
-
-  /// Scale a double-tap zooms to from the resting photo scale. Tapping again
-  /// returns to [_photoRestingScale], so the viewer stays open while zoomed.
-  static const _photoZoomedScale = 2.6;
-  static const _zoomTolerance = 0.02;
+  static const _photoRestingScale = FullscreenMediaPage.restingPhotoScale;
+  static const _photoZoomedScale = FullscreenMediaPage.zoomedPhotoScale;
+  static const _zoomTolerance = 0.05;
 
   final TransformationController _transform = TransformationController();
   late final AnimationController _zoomAnimationController = AnimationController(
@@ -76,6 +85,10 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
   /// Set while the picture is zoomed in beyond [_restingScale]. A left swipe
   /// then belongs to panning the picture, not to changing the post.
   bool _swipeBlockedByZoom = false;
+
+  /// Panning is available whenever the picture is enlarged beyond fit screen,
+  /// including the resting 1.3× fullscreen scale.
+  bool _panEnabled = false;
   GlobalKey<GagVideoPlayerState> _videoKey = GlobalKey<GagVideoPlayerState>();
   late int _index;
   late final int _startIndex;
@@ -117,12 +130,17 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
     super.dispose();
   }
 
-  /// Keeps the swipe gate in sync with pinch zooming. The transform changes
-  /// on every pan as well, so only a change of the zoomed-in state rebuilds.
+  /// Keeps the swipe gate and panning in sync with pinch zooming. The
+  /// transform changes on every pan as well, so only a change of the
+  /// zoomed-in or pannable state rebuilds.
   void _onTransformChanged() {
     final blocked = _isZoomedIn;
-    if (blocked == _swipeBlockedByZoom) return;
-    setState(() => _swipeBlockedByZoom = blocked);
+    final panEnabled = _transform.value.getMaxScaleOnAxis() > 1.01;
+    if (blocked == _swipeBlockedByZoom && panEnabled == _panEnabled) return;
+    setState(() {
+      _swipeBlockedByZoom = blocked;
+      _panEnabled = panEnabled;
+    });
   }
 
   void _applyInitialZoom() {
@@ -132,7 +150,9 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
     }
     if (MediaQuery.sizeOf(context).isEmpty) return;
     _initialZoomApplied = true;
-    _transform.value = _centeredZoomMatrix(_photoRestingScale);
+    _transform.value = _centeredZoomMatrix(
+      widget.initialScale ?? _photoRestingScale,
+    );
   }
 
   Matrix4 _centeredZoomMatrix(double scale) {
@@ -185,6 +205,7 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
       _videoKey = GlobalKey<GagVideoPlayerState>();
       _initialZoomApplied = false;
       _swipeBlockedByZoom = false;
+      _panEnabled = false;
       _transform.value = Matrix4.identity();
     });
     widget.onIndexChanged?.call(_index);
@@ -216,88 +237,101 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
       value: SystemUiOverlayStyle.light,
       child: Scaffold(
         backgroundColor: Colors.black,
-        body: HorizontalSwipeDetector(
-          direction: SwipeDirection.left,
-          enabled:
-              settings.swipeNextPost &&
-              post != null &&
-              _hasNext &&
-              !_swipeBlockedByZoom,
-          ignoreLeftEdge: 24,
+        body: VerticalSwipeDetector(
+          enabled: post != null && !_swipeBlockedByZoom,
           ignoreBottomHeight: post?.hasVideo == true ? 120 : 0,
-          onSwipe: _nextPost,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              _media(post),
-              if (widget.showOverlay && post != null)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  top: 0,
-                  child: DecoratedBox(
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.black54, Colors.transparent],
-                      ),
-                    ),
-                    child: SafeArea(
-                      bottom: false,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          IconButton(
-                            onPressed: _pop,
-                            icon: const Icon(
-                              Icons.arrow_back,
-                              color: Colors.white,
-                            ),
-                            tooltip: 'Back',
+          onSwipeDown: _pop,
+          child: HorizontalSwipeDetector(
+            direction: SwipeDirection.right,
+            enabled: post != null && !_swipeBlockedByZoom,
+            ignoreLeftEdge: 24,
+            ignoreBottomHeight: post?.hasVideo == true ? 120 : 0,
+            onSwipe: _pop,
+            child: HorizontalSwipeDetector(
+              direction: SwipeDirection.left,
+              enabled:
+                  settings.swipeNextPost &&
+                  post != null &&
+                  _hasNext &&
+                  !_swipeBlockedByZoom,
+              ignoreLeftEdge: 24,
+              ignoreBottomHeight: post?.hasVideo == true ? 120 : 0,
+              onSwipe: _nextPost,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _media(post),
+                  if (widget.showOverlay && post != null)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: 0,
+                      child: DecoratedBox(
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Colors.black54, Colors.transparent],
                           ),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.only(
-                                top: 13,
-                                right: 12,
-                                bottom: 10,
+                        ),
+                        child: SafeArea(
+                          bottom: false,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              IconButton(
+                                onPressed: _pop,
+                                icon: const Icon(
+                                  Icons.arrow_back,
+                                  color: Colors.white,
+                                ),
+                                tooltip: 'Back',
                               ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    post.title,
-                                    softWrap: true,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 13,
-                                      height: 1.3,
-                                    ),
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(
+                                    top: 13,
+                                    right: 12,
+                                    bottom: 10,
                                   ),
-                                  if (!post.hasVideo && post.hasImage) ...[
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      _isZoomedIn
-                                          ? 'Double-tap to zoom out'
-                                          : 'Double-tap to zoom in',
-                                      style: const TextStyle(
-                                        color: Colors.white70,
-                                        fontSize: 11,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        post.title,
+                                        softWrap: true,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 13,
+                                          height: 1.3,
+                                        ),
                                       ),
-                                    ),
-                                  ],
-                                ],
+                                      if (!post.hasVideo && post.hasImage) ...[
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          _isZoomedIn
+                                              ? 'Double-tap to zoom out'
+                                              : 'Double-tap to zoom in',
+                                          style: const TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
                               ),
-                            ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-                ),
-            ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -334,6 +368,7 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
           onDoubleTap: _handleDoubleTap,
           child: InteractiveViewer(
             transformationController: _transform,
+            panEnabled: _panEnabled,
             minScale: 1,
             maxScale: 5,
             boundaryMargin: const EdgeInsets.all(80),

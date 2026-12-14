@@ -43,6 +43,7 @@ void main() {
     List<Post> posts, {
     bool swipeNextPost = true,
     bool showOverlay = false,
+    double? initialScale,
   }) async {
     final changes = <int>[];
     final settings = SettingsStore()..swipeNextPost = swipeNextPost;
@@ -53,6 +54,7 @@ void main() {
           home: FullscreenMediaPage(
             posts: posts,
             showOverlay: showOverlay,
+            initialScale: initialScale,
             onIndexChanged: changes.add,
           ),
         ),
@@ -163,23 +165,178 @@ void main() {
   testWidgets('double-tap on the fullscreen photo zooms in further', (
     tester,
   ) async {
-    await pumpViewer(tester, [photo('a')]);
+    final changes = await pumpViewer(tester, [photo('a'), photo('b')]);
     final controller = tester
         .widget<InteractiveViewer>(find.byType(InteractiveViewer))
         .transformationController!;
     expect(controller.value.getMaxScaleOnAxis(), closeTo(1.3, 0.01));
 
     final center = viewerCenter(tester);
+    Future<void> doubleTap() async {
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(center);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+
+    await doubleTap();
+
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(2.6, 0.01));
+    expect(find.byType(FullscreenMediaPage), findsOneWidget);
+
+    // Tapping again returns to the resting zoom and restores swiping.
+    await doubleTap();
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(1.3, 0.01));
+    await swipeLeft(tester);
+    expect(changes, [1]);
+  });
+
+  Future<List<int>> openPushedViewer(
+    WidgetTester tester,
+    List<Post> posts,
+  ) async {
+    final changes = <int>[];
+    final settings = SettingsStore()..swipeNextPost = true;
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(
+        value: _FakeAppState(settings),
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => FullscreenMediaPage(
+                        posts: posts,
+                        onIndexChanged: changes.add,
+                      ),
+                    ),
+                  ),
+                  child: const Text('open viewer'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open viewer'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 100));
+    return changes;
+  }
+
+  testWidgets('swipe down closes the viewer only when not zoomed in', (
+    tester,
+  ) async {
+    await openPushedViewer(tester, [photo('a')]);
+    final center = viewerCenter(tester);
+
+    // Zoomed in: a downward drag pans the picture instead of closing.
     await tester.tapAt(center);
     await tester.pump(const Duration(milliseconds: 60));
     await tester.tapAt(center);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump(const Duration(milliseconds: 60));
-
-    expect(controller.value.getMaxScaleOnAxis(), closeTo(2.6, 0.01));
+    await tester.dragFrom(center, const Offset(0, 140));
+    await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(FullscreenMediaPage), findsOneWidget);
+
+    // Double-tap back out, then swipe down to leave the viewer.
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.dragFrom(center, const Offset(0, 140));
+    await tester.pumpAndSettle();
+    expect(find.byType(FullscreenMediaPage), findsNothing);
   });
+
+  testWidgets('zooming out manually restores swiping and swipe down', (
+    tester,
+  ) async {
+    final changes = await openPushedViewer(tester, [photo('a'), photo('b')]);
+    final center = viewerCenter(tester);
+    final controller = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!;
+
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(2.6, 0.01));
+
+    final first = await tester.startGesture(center - const Offset(100, 0));
+    final second = await tester.startGesture(center + const Offset(100, 0));
+    await tester.pump();
+    await first.moveBy(const Offset(110, 0));
+    await second.moveBy(const Offset(-110, 0));
+    await tester.pump();
+    await first.up();
+    await second.up();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(controller.value.getMaxScaleOnAxis(), lessThan(1.4));
+
+    await swipeLeft(tester);
+    expect(changes, [1]);
+    await tester.dragFrom(center, const Offset(0, 140));
+    await tester.pumpAndSettle();
+    expect(find.byType(FullscreenMediaPage), findsNothing);
+  });
+
+  testWidgets('the resting zoomed photo can be panned', (tester) async {
+    await pumpViewer(tester, [photo('a'), photo('b')]);
+    final controller = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!;
+    final before = controller.value.getTranslation();
+
+    await tester.dragFrom(viewerCenter(tester), const Offset(24, 24));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final after = controller.value.getTranslation();
+    expect(after.x, greaterThan(before.x));
+    expect(after.y, greaterThan(before.y));
+  });
+
+  testWidgets(
+    'an initially zoomed photo can be panned and double-tap exits zoom',
+    (tester) async {
+      await pumpViewer(tester, [
+        photo('a'),
+      ], initialScale: FullscreenMediaPage.zoomedPhotoScale);
+      final controller = tester
+          .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+          .transformationController!;
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(2.6, 0.01));
+      final before = controller.value.getTranslation();
+
+      final center = viewerCenter(tester);
+      await tester.dragFrom(center, const Offset(40, 40));
+      await tester.pump(const Duration(milliseconds: 100));
+      final after = controller.value.getTranslation();
+      expect(after.x, greaterThan(before.x));
+      expect(after.y, greaterThan(before.y));
+
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(center);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(1.3, 0.01));
+    },
+  );
 
   testWidgets('overlay title wraps instead of being truncated', (tester) async {
     tester.view.physicalSize = const Size(360, 640);

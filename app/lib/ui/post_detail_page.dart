@@ -146,6 +146,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
         builder: (_) => FullscreenMediaPage(
           posts: mediaPosts,
           initialIndex: mediaIndex < 0 ? 0 : mediaIndex,
+          // Tapping a picture that already fills the page zooms straight in
+          // instead of opening at the slightly enlarged resting scale.
+          initialScale: _stage == _ViewerStage.media
+              ? FullscreenMediaPage.zoomedPhotoScale
+              : null,
           showOverlay: context.read<AppState>().settings.fullscreenOverlay,
           initialVideoPosition: lastPosition,
           onPositionChanged: post.hasVideo

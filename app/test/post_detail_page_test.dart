@@ -6,6 +6,7 @@ import 'package:neingag/core/settings.dart';
 import 'package:neingag/models/api_models.dart';
 import 'package:neingag/models/models.dart';
 import 'package:neingag/state/app_state.dart';
+import 'package:neingag/ui/fullscreen_media_page.dart';
 import 'package:neingag/ui/post_detail_page.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -78,6 +79,42 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text(next), findsOneWidget);
     }
+  });
+
+  testWidgets('double-tap on fullscreen media opens it zoomed in', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final settings = SettingsStore();
+    await settings.load();
+    final post = photo('a');
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(
+        value: _FakeAppState(settings, _FakeApi(prefs)),
+        child: MaterialApp(
+          home: PostDetailPage(post: post, initiallyExpanded: true),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final center = tester.getCenter(find.byType(PostDetailPage));
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.byType(FullscreenMediaPage), findsOneWidget);
+    final controller = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!;
+    expect(
+      controller.value.getMaxScaleOnAxis(),
+      closeTo(FullscreenMediaPage.zoomedPhotoScale, 0.01),
+    );
   });
 
   testWidgets('fullscreen media title wraps instead of truncating', (
