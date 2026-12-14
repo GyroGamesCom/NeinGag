@@ -8,6 +8,7 @@ import '../core/api/api.dart';
 import '../core/db.dart';
 import '../core/image_cache.dart';
 import '../core/log.dart';
+import '../core/post_fingerprinter.dart';
 import '../core/settings.dart';
 import '../core/social_auth.dart';
 import '../models/api_models.dart';
@@ -21,6 +22,10 @@ class AppState extends ChangeNotifier {
   late final SettingsStore settings;
   late final BlockLists _blockLists;
   final LocalDb db = LocalDb.instance;
+
+  PostFingerprinter? _fingerprinter;
+  PostFingerprinter get fingerprinter =>
+      _fingerprinter ??= ImagePostFingerprinter();
 
   bool ready = false;
   String? startupError;
@@ -71,6 +76,11 @@ class AppState extends ChangeNotifier {
   int _postVoteVersion = 0;
   int get postVoteVersion => _postVoteVersion;
 
+  /// Incremented whenever a seen-thumbnail fingerprint is stored or cleared,
+  /// so open feeds can drop reposts that are already in their lists.
+  int _repostVersion = 0;
+  int get repostVersion => _repostVersion;
+
   Future<void> init() async {
     prefs = await SharedPreferences.getInstance();
     api = Api(prefs);
@@ -78,6 +88,7 @@ class AppState extends ChangeNotifier {
     await accounts.load();
     settings = SettingsStore();
     await settings.load();
+    unawaited(_pruneRepostFingerprints());
     _blockLists = BlockLists(api: api);
     try {
       await api.ensureSession();
@@ -373,6 +384,29 @@ class AppState extends ChangeNotifier {
   Future<void> setShowSeen(bool value) async {
     await settings.setShowSeen(value);
     notifyListeners();
+  }
+
+  Future<void> setHideReposts(bool value) async {
+    await settings.setHideReposts(value);
+    notifyListeners();
+  }
+
+  Future<void> setRepostRetention(RepostRetention value) async {
+    if (settings.repostRetention == value) return;
+    await settings.setRepostRetention(value);
+    await _pruneRepostFingerprints();
+    notifyListeners();
+  }
+
+  Future<void> _pruneRepostFingerprints() async {
+    final cutoff =
+        DateTime.now().millisecondsSinceEpoch -
+        settings.repostRetention.days * Duration.millisecondsPerDay;
+    try {
+      await db.pruneSeenFingerprints(before: cutoff);
+    } catch (e) {
+      logError('Failed to prune repost fingerprints: $e');
+    }
   }
 
   Future<void> setAutoplayVideos(bool value) async {
@@ -678,6 +712,18 @@ class AppState extends ChangeNotifier {
 
   Future<void> clearSeen() async {
     await db.clearSeen();
+    _repostVersion++;
+    notifyListeners();
+  }
+
+  /// Records [post] as seen and remembers its thumbnail fingerprint so later
+  /// reposts of the same image can be hidden from the feeds.
+  Future<void> recordSeen(Post post) async {
+    await db.addSeen(post);
+    final hash = await fingerprinter.fingerprint(post);
+    if (hash == null) return;
+    await db.addSeenFingerprint(post.id, hash);
+    _repostVersion++;
     notifyListeners();
   }
 

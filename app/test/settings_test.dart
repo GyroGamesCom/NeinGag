@@ -134,6 +134,39 @@ void main() {
     expect(reloaded.fullscreenOverlay, isTrue);
   });
 
+  test('repost hiding is on by default with 90 day memory', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsStore();
+    await settings.load();
+
+    expect(settings.hideReposts, isTrue);
+    expect(settings.repostRetention, RepostRetention.days90);
+  });
+
+  test('repost hiding and retention persist', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsStore();
+    await settings.load();
+
+    await settings.setHideReposts(false);
+    await settings.setRepostRetention(RepostRetention.year1);
+
+    final reloaded = SettingsStore();
+    await reloaded.load();
+    expect(reloaded.hideReposts, isFalse);
+    expect(reloaded.repostRetention, RepostRetention.year1);
+  });
+
+  test('unknown stored retention falls back to 90 days', () async {
+    SharedPreferences.setMockInitialValues({
+      'setting_repost_retention_days': 123,
+    });
+    final settings = SettingsStore();
+    await settings.load();
+
+    expect(settings.repostRetention, RepostRetention.days90);
+  });
+
   test('blocked tags are stored lowercase and persist', () async {
     SharedPreferences.setMockInitialValues({});
     final settings = SettingsStore();

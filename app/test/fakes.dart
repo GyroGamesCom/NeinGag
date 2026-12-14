@@ -17,6 +17,19 @@ class FakeLocalDb implements LocalDb {
   Future<void> clearSeen() async {}
 
   @override
+  Future<void> addSeenFingerprint(
+    String postId,
+    int hash, {
+    int? seenAt,
+  }) async {}
+
+  @override
+  Future<Set<int>> seenFingerprints({int? since}) async => {};
+
+  @override
+  Future<void> pruneSeenFingerprints({required int before}) async {}
+
+  @override
   Future<void> saveFeed(
     String key,
     List<Post> posts,

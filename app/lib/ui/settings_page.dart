@@ -72,13 +72,39 @@ class _SettingsPageState extends State<SettingsPage> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
+  Future<void> _pickRepostRetention(AppState app) async {
+    final selected = await showDialog<RepostRetention>(
+      context: context,
+      builder: (dialogContext) {
+        final scheme = Theme.of(dialogContext).colorScheme;
+        return SimpleDialog(
+          title: const Text('Remember reposts for'),
+          children: [
+            for (final option in RepostRetention.values)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(dialogContext, option),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(option.label)),
+                    if (option == app.settings.repostRetention)
+                      Icon(Icons.check_rounded, size: 20, color: scheme.primary),
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
+    );
+    if (selected != null) await app.setRepostRetention(selected);
+  }
+
   Future<void> _clearSeen(AppState app) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Clear seen history?'),
         content: const Text(
-          'Posts you already scrolled past will show up in your feeds again.',
+          'Posts you already scrolled past and remembered reposts will show up in your feeds again.',
         ),
         actions: [
           TextButton(
@@ -195,6 +221,9 @@ class _SettingsPageState extends State<SettingsPage> {
               // Feed.
               SettingsSection(
                 title: 'Feed',
+                footer:
+                    'Repost detection compares post thumbnails on this device. '
+                    'Repost memory applies to posts you scroll past in your feeds.',
                 children: [
                   SettingsSwitch(
                     icon: Icons.refresh_rounded,
@@ -216,6 +245,22 @@ class _SettingsPageState extends State<SettingsPage> {
                     title: 'Show seen posts',
                     value: s.showSeen,
                     onChanged: app.setShowSeen,
+                  ),
+                  SettingsSwitch(
+                    icon: Icons.repeat_rounded,
+                    color: _cFeed,
+                    title: 'Hide reposts',
+                    subtitle: "Skip memes you've already seen from other users",
+                    value: s.hideReposts,
+                    onChanged: app.setHideReposts,
+                  ),
+                  SettingsLink(
+                    icon: Icons.hourglass_bottom_rounded,
+                    color: _cFeed,
+                    title: 'Repost memory',
+                    subtitle: 'How long seen memes are remembered',
+                    value: s.repostRetention.label,
+                    onTap: () => _pickRepostRetention(app),
                   ),
                   SettingsLink(
                     icon: Icons.tune_rounded,

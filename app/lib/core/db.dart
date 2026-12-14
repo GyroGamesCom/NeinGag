@@ -20,6 +20,16 @@ abstract interface class LocalDb {
 
   Future<void> clearSeen();
 
+  /// Stores the perceptual thumbnail hash for a seen post. Upserts by post id.
+  Future<void> addSeenFingerprint(String postId, int hash, {int? seenAt});
+
+  /// Hashes of seen posts, optionally limited to entries seen at or after
+  /// [since] (milliseconds since epoch).
+  Future<Set<int>> seenFingerprints({int? since});
+
+  /// Removes fingerprints seen before [before] (milliseconds since epoch).
+  Future<void> pruneSeenFingerprints({required int before});
+
   Future<void> saveFeed(
     String key,
     List<Post> posts,
@@ -74,7 +84,7 @@ class SqliteDb implements LocalDb {
     final dir = await getDatabasesPath();
     _db = await openDatabase(
       p.join(dir, 'mygag.db'),
-      version: 3,
+      version: 4,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE seen_posts (
@@ -83,6 +93,7 @@ class SqliteDb implements LocalDb {
             json TEXT NOT NULL
           )
         ''');
+        await _createSeenFingerprints(db);
         await db.execute('''
           CREATE TABLE feed_cache (
             feed_key TEXT PRIMARY KEY,
@@ -122,6 +133,9 @@ class SqliteDb implements LocalDb {
         if (oldVersion < 3) {
           await _createVotedPosts(db);
         }
+        if (oldVersion < 4) {
+          await _createSeenFingerprints(db);
+        }
       },
     );
     return _db!;
@@ -144,6 +158,20 @@ class SqliteDb implements LocalDb {
         vote INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )
+    ''');
+  }
+
+  static Future<void> _createSeenFingerprints(Database db) async {
+    await db.execute('''
+      CREATE TABLE seen_fingerprints (
+        post_id TEXT PRIMARY KEY,
+        hash INTEGER NOT NULL,
+        seen_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX idx_seen_fingerprints_seen_at
+      ON seen_fingerprints (seen_at)
     ''');
   }
 
@@ -178,7 +206,50 @@ class SqliteDb implements LocalDb {
   @override
   Future<void> clearSeen() async {
     final d = await db;
-    await d.delete('seen_posts');
+    await d.transaction((txn) async {
+      await txn.delete('seen_posts');
+      await txn.delete('seen_fingerprints');
+    });
+  }
+
+  @override
+  Future<void> addSeenFingerprint(
+    String postId,
+    int hash, {
+    int? seenAt,
+  }) async {
+    if (postId.isEmpty) return;
+    final d = await db;
+    await d.insert('seen_fingerprints', {
+      'post_id': postId,
+      'hash': hash,
+      'seen_at': seenAt ?? DateTime.now().millisecondsSinceEpoch,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  @override
+  Future<Set<int>> seenFingerprints({int? since}) async {
+    final d = await db;
+    final rows = await d.query(
+      'seen_fingerprints',
+      columns: ['hash'],
+      where: since == null ? null : 'seen_at >= ?',
+      whereArgs: since == null ? null : [since],
+    );
+    return {
+      for (final row in rows)
+        if (row['hash'] is num) (row['hash'] as num).toInt(),
+    };
+  }
+
+  @override
+  Future<void> pruneSeenFingerprints({required int before}) async {
+    final d = await db;
+    await d.delete(
+      'seen_fingerprints',
+      where: 'seen_at < ?',
+      whereArgs: [before],
+    );
   }
 
   @override

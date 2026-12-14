@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neingag/core/api/api.dart';
 import 'package:neingag/core/db.dart';
+import 'package:neingag/core/post_fingerprinter.dart';
 import 'package:neingag/core/settings.dart';
 import 'package:neingag/models/cached_feed.dart';
 import 'package:neingag/models/models.dart';
@@ -12,15 +13,56 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
 
+class _FakeFingerprinter implements PostFingerprinter {
+  _FakeFingerprinter(this.hashes);
+
+  final Map<String, int> hashes;
+
+  @override
+  int? cached(Post post) => hashes[post.id];
+
+  @override
+  Future<int?> fingerprint(Post post) async => hashes[post.id];
+}
+
 class _FakeDb extends FakeLocalDb {
   Set<String> seen = {};
   Set<String> voted = {};
+  Map<String, ({int hash, int seenAt})> fingerprints = {};
   List<Post> savedPosts = [];
   String? savedCursor;
   bool savedEnd = false;
 
   @override
   Future<Set<String>> seenIds() async => seen;
+
+  @override
+  Future<void> addSeen(Post post) async {
+    seen.add(post.id);
+  }
+
+  @override
+  Future<void> addSeenFingerprint(
+    String postId,
+    int hash, {
+    int? seenAt,
+  }) async {
+    fingerprints[postId] = (
+      hash: hash,
+      seenAt: seenAt ?? DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  @override
+  Future<Set<int>> seenFingerprints({int? since}) async => {
+    for (final entry in fingerprints.values)
+      if (since == null || entry.seenAt >= since) entry.hash,
+  };
+
+  @override
+  Future<void> pruneSeenFingerprints({required int before}) async {
+    fingerprints.removeWhere((_, entry) => entry.seenAt < before);
+  }
 
   @override
   Future<Set<String>> blockedUsers() async => {};
@@ -78,10 +120,12 @@ class _FakeApi extends Api {
 }
 
 class _FakeApp extends AppState {
-  _FakeApp(this._db, {this.fakeApi});
+  _FakeApp(this._db, {this.fakeApi, PostFingerprinter? fingerprinter})
+    : _fingerprinter = fingerprinter ?? _FakeFingerprinter({});
 
   final _FakeDb _db;
   final Api? fakeApi;
+  final PostFingerprinter _fingerprinter;
   final SettingsStore _settings = SettingsStore();
 
   @override
@@ -89,6 +133,9 @@ class _FakeApp extends AppState {
 
   @override
   SettingsStore get settings => _settings;
+
+  @override
+  PostFingerprinter get fingerprinter => _fingerprinter;
 
   @override
   Api get api => fakeApi!;
@@ -420,5 +467,241 @@ void main() {
 
     expect(controller.posts.map((p) => p.id), ['1', '3']);
     expect(db.savedPosts.map((p) => p.id), ['1', '3']);
+  });
+
+  group('repost filtering', () {
+    const baseHash = 0x0F03E1AB0B4BCB8B;
+    const similarHash = baseHash ^ 0x3FF; // 10 bits apart, still a repost
+    const farHash = baseHash ^ 0xFFFF; // unrelated image
+
+    test('hides posts whose thumbnail matches a seen fingerprint', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = _FakeDb();
+      final fingerprinter = _FakeFingerprinter({
+        '1': baseHash,
+        '2': similarHash,
+        '3': farHash,
+      });
+      final app = _FakeApp(db, fingerprinter: fingerprinter);
+      await app.recordSeen(Post.fromJson(_postJson(1)));
+
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) async => {
+          'posts': [_postJson(2), _postJson(3)],
+          'after': '3',
+          'didEndOfList': 1,
+        },
+      );
+
+      await controller.init();
+
+      expect(controller.posts.map((p) => p.id), ['3']);
+    });
+
+    test('can be turned off in settings', () async {
+      SharedPreferences.setMockInitialValues({'setting_hide_reposts': false});
+      final db = _FakeDb();
+      final fingerprinter = _FakeFingerprinter({
+        '1': baseHash,
+        '2': similarHash,
+      });
+      final app = _FakeApp(db, fingerprinter: fingerprinter);
+      await app.settings.load();
+      await app.recordSeen(Post.fromJson(_postJson(1)));
+
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) async => {
+          'posts': [_postJson(2)],
+          'after': '2',
+          'didEndOfList': 1,
+        },
+      );
+
+      await controller.init();
+
+      expect(controller.posts.map((p) => p.id), ['2']);
+    });
+
+    test('show seen posts still shows reposts', () async {
+      SharedPreferences.setMockInitialValues({'setting_show_seen': true});
+      final db = _FakeDb();
+      final fingerprinter = _FakeFingerprinter({
+        '1': baseHash,
+        '2': similarHash,
+      });
+      final app = _FakeApp(db, fingerprinter: fingerprinter);
+      await app.settings.load();
+      await app.recordSeen(Post.fromJson(_postJson(1)));
+
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) async => {
+          'posts': [_postJson(2)],
+          'after': '2',
+          'didEndOfList': 1,
+        },
+      );
+
+      await controller.init();
+
+      expect(controller.posts.map((p) => p.id), ['2']);
+    });
+
+    test('tag feeds keep showing reposts', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = _FakeDb();
+      final fingerprinter = _FakeFingerprinter({
+        '1': baseHash,
+        '2': similarHash,
+      });
+      final app = _FakeApp(db, fingerprinter: fingerprinter);
+      await app.recordSeen(Post.fromJson(_postJson(1)));
+
+      final controller = FeedController(
+        app: app,
+        key: 'tag:test',
+        filterSeen: false,
+        filterVoted: false,
+        fetcher: ({cursor, required count}) async => {
+          'posts': [_postJson(2)],
+          'after': '2',
+          'didEndOfList': 1,
+        },
+      );
+
+      await controller.init();
+
+      expect(controller.posts.map((p) => p.id), ['2']);
+    });
+
+    test('drops a same-feed repost once its original is seen', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = _FakeDb();
+      final fingerprinter = _FakeFingerprinter({
+        '1': baseHash,
+        '2': baseHash,
+        '3': farHash,
+      });
+      final app = _FakeApp(db, fingerprinter: fingerprinter);
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) async => _page(1, 3, '3', end: 1),
+      );
+
+      await controller.init();
+      expect(controller.posts.map((p) => p.id), ['1', '2', '3']);
+
+      await app.recordSeen(controller.posts[0]);
+      await pumpEventQueue();
+
+      expect(controller.posts.map((p) => p.id), ['1', '3']);
+      expect(db.fingerprints.keys, ['1']);
+      expect(db.savedPosts.map((p) => p.id), ['1', '3']);
+    });
+
+    test('retention ignores and prunes expired fingerprints', () async {
+      SharedPreferences.setMockInitialValues({});
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final db = _FakeDb()
+        ..fingerprints['old'] = (
+          hash: baseHash,
+          seenAt: now - const Duration(days: 100).inMilliseconds,
+        );
+      final fingerprinter = _FakeFingerprinter({'2': baseHash});
+      final app = _FakeApp(db, fingerprinter: fingerprinter);
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) async => {
+          'posts': [_postJson(2)],
+          'after': '2',
+          'didEndOfList': 1,
+        },
+      );
+
+      await controller.init();
+
+      expect(controller.posts.map((p) => p.id), ['2']);
+      expect(db.fingerprints, isEmpty);
+    });
+
+    test('a longer retention keeps older fingerprints active', () async {
+      SharedPreferences.setMockInitialValues({});
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final db = _FakeDb();
+      final fingerprinter = _FakeFingerprinter({'1': baseHash, '2': baseHash});
+      final app = _FakeApp(db, fingerprinter: fingerprinter);
+      await app.settings.setRepostRetention(RepostRetention.year1);
+      await app.recordSeen(Post.fromJson(_postJson(1)));
+      // Age the stored fingerprint by 200 days, still inside a year.
+      final stored = db.fingerprints['1']!;
+      db.fingerprints['1'] = (
+        hash: stored.hash,
+        seenAt: now - const Duration(days: 200).inMilliseconds,
+      );
+
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) async => {
+          'posts': [_postJson(2)],
+          'after': '2',
+          'didEndOfList': 1,
+        },
+      );
+
+      await controller.init();
+
+      expect(controller.posts, isEmpty);
+      expect(db.fingerprints.keys, ['1']);
+    });
+
+    test('turning hide reposts on drops reposts already on screen', () async {
+      SharedPreferences.setMockInitialValues({'setting_hide_reposts': false});
+      final db = _FakeDb();
+      final fingerprinter = _FakeFingerprinter({'1': baseHash, '2': baseHash});
+      final app = _FakeApp(db, fingerprinter: fingerprinter);
+      await app.settings.load();
+      await app.recordSeen(Post.fromJson(_postJson(1)));
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) async => {
+          'posts': [_postJson(2)],
+          'after': '2',
+          'didEndOfList': 1,
+        },
+      );
+      await controller.init();
+      expect(controller.posts.map((p) => p.id), ['2']);
+
+      await app.setHideReposts(true);
+      await pumpEventQueue();
+
+      expect(controller.posts, isEmpty);
+      expect(db.savedPosts, isEmpty);
+    });
+
+    test('shortening retention prunes old fingerprints', () async {
+      SharedPreferences.setMockInitialValues({});
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final db = _FakeDb();
+      final app = _FakeApp(db);
+      await app.settings.setRepostRetention(RepostRetention.year1);
+      db.fingerprints['old'] = (
+        hash: baseHash,
+        seenAt: now - const Duration(days: 200).inMilliseconds,
+      );
+
+      await app.setRepostRetention(RepostRetention.months6);
+
+      expect(db.fingerprints, isEmpty);
+    });
   });
 }

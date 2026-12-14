@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -439,7 +441,7 @@ class _PostCardState extends State<PostCard> {
       onVisibilityChanged: (info) {
         if (!_seenReported && info.visibleFraction > 0.55) {
           _seenReported = true;
-          context.read<AppState>().db.addSeen(post);
+          unawaited(context.read<AppState>().recordSeen(post));
         }
       },
       child: card,

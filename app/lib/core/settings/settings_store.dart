@@ -13,11 +13,28 @@ import 'action_specs.dart' as specs;
 /// automatic (system) theme mode.
 enum DimScreenMode { off, on, automatic }
 
+/// How long seen-thumbnail fingerprints stay available for hiding reposts.
+enum RepostRetention {
+  days30(30, '30 days'),
+  days90(90, '90 days'),
+  months6(180, '6 months'),
+  year1(365, '1 year');
+
+  const RepostRetention(this.days, this.label);
+
+  final int days;
+  final String label;
+
+  Duration get duration => Duration(days: days);
+}
+
 class SettingsStore extends ChangeNotifier {
   static const _kThemeMode = 'setting_theme_mode';
   static const _kDark = 'setting_dark'; // legacy key, migrated on first load
   static const _kDimScreenMode = 'setting_dim_screen_mode';
   static const _kShowSeen = 'setting_show_seen';
+  static const _kHideReposts = 'setting_hide_reposts';
+  static const _kRepostRetention = 'setting_repost_retention_days';
   static const _kAutoplay = 'setting_autoplay_videos';
   static const _kVideoSound = 'setting_video_sound';
   static const _kKeepVideoPlaying = 'setting_keep_video_playing';
@@ -71,6 +88,14 @@ class SettingsStore extends ChangeNotifier {
   /// comes from the system appearance.
   DimScreenMode dimScreenMode = DimScreenMode.automatic;
   bool showSeen = false;
+
+  /// Hides posts whose thumbnail matches a post already scrolled past, even
+  /// when another user reposted it.
+  bool hideReposts = true;
+
+  /// How long seen-thumbnail fingerprints are kept for repost detection.
+  RepostRetention repostRetention = RepostRetention.days90;
+
   bool autoplayVideos = true;
 
   /// Play audio from videos. Off by default so feed videos start silently
@@ -241,6 +266,12 @@ class SettingsStore extends ChangeNotifier {
       );
     }
     showSeen = prefs.getBool(_kShowSeen) ?? false;
+    hideReposts = prefs.getBool(_kHideReposts) ?? true;
+    final storedRetentionDays = prefs.getInt(_kRepostRetention);
+    repostRetention = RepostRetention.values.firstWhere(
+      (option) => option.days == storedRetentionDays,
+      orElse: () => RepostRetention.days90,
+    );
     autoplayVideos = prefs.getBool(_kAutoplay) ?? true;
     videoSound = prefs.getBool(_kVideoSound) ?? false;
     keepVideoPlaying = prefs.getBool(_kKeepVideoPlaying) ?? true;
@@ -393,6 +424,22 @@ class SettingsStore extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kShowSeen, value);
+  }
+
+  Future<void> setHideReposts(bool value) async {
+    if (hideReposts == value) return;
+    hideReposts = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kHideReposts, value);
+  }
+
+  Future<void> setRepostRetention(RepostRetention value) async {
+    if (repostRetention == value) return;
+    repostRetention = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kRepostRetention, value.days);
   }
 
   Future<void> setAutoplayVideos(bool value) async {

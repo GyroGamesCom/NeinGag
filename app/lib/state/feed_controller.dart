@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/log.dart';
+import '../core/perceptual_hash.dart';
+import '../core/settings.dart';
 import '../models/models.dart';
 import 'app_state.dart';
 
@@ -26,6 +28,9 @@ class FeedController extends ChangeNotifier {
     _blockedTitles = Set.of(app.settings.blockedTitles);
     _blockedInterests = Set.of(app.settings.blockedInterests);
     _blockedTags = Set.of(app.settings.blockedTags);
+    _hideReposts = app.settings.hideReposts;
+    _repostRetention = app.settings.repostRetention;
+    _repostVersion = app.repostVersion;
     app.addListener(_onAppChanged);
   }
 
@@ -52,12 +57,55 @@ class FeedController extends ChangeNotifier {
   double savedOffset = 0;
 
   Set<String> _seen = {};
+  Set<int> _fingerprints = {};
   Set<String> _blocked = {};
   Set<String> _blockedTitles = {};
   Set<String> _blockedInterests = {};
   Set<String> _blockedTags = {};
   Set<String> _voted = {};
   int _postVoteVersion = 0;
+  bool _hideReposts = true;
+  RepostRetention _repostRetention = RepostRetention.days90;
+  int _repostVersion = 0;
+  int _repostSyncToken = 0;
+
+  bool get _repostFilterActive =>
+      filterSeen && app.settings.hideReposts && !app.settings.showSeen;
+
+  Future<void> _loadFingerprints() async {
+    final cutoff =
+        DateTime.now().millisecondsSinceEpoch -
+        app.settings.repostRetention.days * Duration.millisecondsPerDay;
+    await app.db.pruneSeenFingerprints(before: cutoff);
+    _fingerprints = await app.db.seenFingerprints(since: cutoff);
+  }
+
+  bool _isSeenFingerprint(int hash) {
+    for (final seenHash in _fingerprints) {
+      if (isRepostFingerprint(hash, seenHash)) return true;
+    }
+    return false;
+  }
+
+  /// Removes candidates whose thumbnail matches a remembered seen thumbnail.
+  /// Failures to fingerprint a post are ignored (fail open) so a flaky image
+  /// CDN can never empty the feed.
+  Future<List<Post>> _filterReposts(List<Post> candidates) async {
+    if (candidates.isEmpty || !_repostFilterActive || _fingerprints.isEmpty) {
+      return candidates;
+    }
+    final allowed = await Future.wait(
+      candidates.map((post) async {
+        final hash = await app.fingerprinter.fingerprint(post);
+        return hash == null || !_isSeenFingerprint(hash);
+      }),
+    );
+    if (!_repostFilterActive) return candidates;
+    return [
+      for (var i = 0; i < candidates.length; i++)
+        if (allowed[i]) candidates[i],
+    ];
+  }
 
   Future<void> init() async {
     if (initialized) return;
@@ -69,6 +117,10 @@ class FeedController extends ChangeNotifier {
     _blockedTitles = Set.of(app.settings.blockedTitles);
     _blockedInterests = Set.of(app.settings.blockedInterests);
     _blockedTags = Set.of(app.settings.blockedTags);
+    _hideReposts = app.settings.hideReposts;
+    _repostRetention = app.settings.repostRetention;
+    _repostVersion = app.repostVersion;
+    await _loadFingerprints();
     savedOffset = await app.db.loadScroll(key);
     final cache = await app.db.loadFeed(key);
     if (cache != null && cache.posts.isNotEmpty) {
@@ -95,7 +147,8 @@ class FeedController extends ChangeNotifier {
   }
 
   /// Removes posts whose content was blocked or that were voted on while the
-  /// feed is already on screen.
+  /// feed is already on screen, and keeps repost filtering in sync with newly
+  /// remembered thumbnails or changed repost settings.
   void _onAppChanged() {
     final nextTitles = app.settings.blockedTitles;
     final nextInterests = app.settings.blockedInterests;
@@ -105,18 +158,68 @@ class FeedController extends ChangeNotifier {
         !setEquals(nextInterests, _blockedInterests) ||
         !setEquals(nextTags, _blockedTags);
     final votesChanged = app.postVoteVersion != _postVoteVersion;
-    if (!blocksChanged && !votesChanged) return;
+    final repostSettingsChanged =
+        app.settings.hideReposts != _hideReposts ||
+        app.settings.repostRetention != _repostRetention;
+    final repostsChanged =
+        repostSettingsChanged || app.repostVersion != _repostVersion;
+    if (!blocksChanged && !votesChanged && !repostsChanged) return;
     if (votesChanged) {
       _postVoteVersion = app.postVoteVersion;
       unawaited(_reloadVotes());
     }
-    if (!blocksChanged) return;
-    _blockedTitles = Set.of(nextTitles);
-    _blockedInterests = Set.of(nextInterests);
-    _blockedTags = Set.of(nextTags);
+    if (blocksChanged) {
+      _blockedTitles = Set.of(nextTitles);
+      _blockedInterests = Set.of(nextInterests);
+      _blockedTags = Set.of(nextTags);
+      final before = posts.length;
+      posts.removeWhere(_isBlocked);
+      if (posts.length != before) notifyListeners();
+    }
+    if (repostsChanged) {
+      _hideReposts = app.settings.hideReposts;
+      _repostRetention = app.settings.repostRetention;
+      _repostVersion = app.repostVersion;
+      unawaited(_syncReposts());
+    }
+  }
+
+  /// Reloads seen ids/fingerprints and drops reposts already in the current
+  /// list. This catches a repost that is on the same page as its original:
+  /// both passed the fetch-time check, then seeing the original made its
+  /// fingerprint available.
+  Future<void> _syncReposts() async {
+    if (!filterSeen) return;
+    final token = ++_repostSyncToken;
+    try {
+      _seen = await app.db.seenIds();
+      await _loadFingerprints();
+    } catch (e) {
+      logError('repost sync error [$key]: $e');
+      return;
+    }
+    if (token != _repostSyncToken) return;
+    if (!_repostFilterActive || _fingerprints.isEmpty) return;
+    final candidates = posts.where((p) => !_seen.contains(p.id)).toList();
+    if (candidates.isEmpty) return;
+    final hashes = await Future.wait(
+      candidates.map((p) => app.fingerprinter.fingerprint(p)),
+    );
+    if (token != _repostSyncToken) return;
+    if (!_repostFilterActive) return;
+    final dropIds = <String>{};
+    for (var i = 0; i < candidates.length; i++) {
+      final hash = hashes[i];
+      if (hash != null && _isSeenFingerprint(hash)) {
+        dropIds.add(candidates[i].id);
+      }
+    }
+    if (dropIds.isEmpty) return;
     final before = posts.length;
-    posts.removeWhere(_isBlocked);
-    if (posts.length != before) notifyListeners();
+    posts.removeWhere((p) => dropIds.contains(p.id));
+    if (posts.length == before) return;
+    await app.db.saveFeed(key, posts, cursor, didEnd);
+    notifyListeners();
   }
 
   Future<void> _reloadVotes() async {
@@ -158,6 +261,8 @@ class FeedController extends ChangeNotifier {
     return false;
   }
 
+  /// Cheap, synchronous checks. Repost matching (which needs the thumbnail)
+  /// runs separately in [_filterReposts].
   bool _allowed(Post p) {
     if (_blocked.contains(p.creator?.accountId)) return false;
     if (_isBlocked(p)) return false;
@@ -203,6 +308,10 @@ class FeedController extends ChangeNotifier {
       _blockedTitles = Set.of(app.settings.blockedTitles);
       _blockedInterests = Set.of(app.settings.blockedInterests);
       _blockedTags = Set.of(app.settings.blockedTags);
+      _hideReposts = app.settings.hideReposts;
+      _repostRetention = app.settings.repostRetention;
+      _repostVersion = app.repostVersion;
+      await _loadFingerprints();
 
       final collected = <Post>[];
       final ids = <String>{};
@@ -214,9 +323,11 @@ class FeedController extends ChangeNotifier {
         final data = await fetcher(cursor: nextCursor, count: pageSize);
         end = (data['didEndOfList'] as num?)?.toInt() == 1;
         nextCursor = data['after']?.toString();
+        final candidates = <Post>[];
         for (final post in _parse(data)) {
-          if (ids.add(post.id) && _allowed(post)) collected.add(post);
+          if (ids.add(post.id) && _allowed(post)) candidates.add(post);
         }
+        collected.addAll(await _filterReposts(candidates));
         rounds++;
       } while (collected.length < pageSize && !end && rounds < 4);
 
@@ -252,11 +363,14 @@ class FeedController extends ChangeNotifier {
         final data = await fetcher(cursor: cursor, count: pageSize);
         final fetched = _parse(data);
         final ids = posts.map((p) => p.id).toSet();
+        final candidates = <Post>[];
         for (final post in fetched) {
-          if (ids.add(post.id) && _allowed(post)) {
-            posts.add(post);
-            added++;
-          }
+          if (ids.add(post.id) && _allowed(post)) candidates.add(post);
+        }
+        final allowed = await _filterReposts(candidates);
+        for (final post in allowed) {
+          posts.add(post);
+          added++;
         }
         final next = data['after']?.toString();
         final advanced = next != null && next.isNotEmpty && next != cursor;
@@ -285,7 +399,7 @@ class FeedController extends ChangeNotifier {
   Future<void> markSeen(Post post) async {
     if (_seen.contains(post.id)) return;
     _seen.add(post.id);
-    await app.db.addSeen(post);
+    await app.recordSeen(post);
   }
 
   Future<void> saveOffset(double offset) async {
