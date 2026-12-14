@@ -49,6 +49,11 @@ All notable changes to NeinGag are documented here. This project follows
 
 ### Fixed
 
+- Long post titles in the fullscreen media viewer and overlay now wrap onto
+  multiple lines instead of being cut off with an ellipsis.
+- Double-tapping a fullscreen photo now zooms in further (1.3× to 2.6×)
+  instead of zooming out and closing the viewer; double-tap again to return to
+  the resting zoom.
 - Swiping left in the fullscreen viewer no longer skips to the next post while
   a photo is zoomed in; the drag pans the picture instead.
 - Swipe for next post keeps working for every post in a row instead of only

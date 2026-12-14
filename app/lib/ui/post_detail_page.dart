@@ -569,16 +569,24 @@ class _PostDetailPageState extends State<PostDetailPage> {
                     ),
                   ),
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const SizedBox(width: 52),
                       Expanded(
-                        child: Text(
-                          post.title.isEmpty ? 'Post' : post.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
+                        child: Padding(
+                          padding: const EdgeInsets.only(
+                            top: 2,
+                            right: 12,
+                            bottom: 10,
+                          ),
+                          child: Text(
+                            post.title.isEmpty ? 'Post' : post.title,
+                            softWrap: true,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              height: 1.3,
+                            ),
                           ),
                         ),
                       ),

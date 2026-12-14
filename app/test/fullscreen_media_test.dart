@@ -16,9 +16,10 @@ class _FakeAppState extends AppState {
 }
 
 void main() {
-  Post photo(String id) => Post.fromJson({
+  Post photo(String id, {String title = ''}) => Post.fromJson({
     'id': id,
     'type': 'Photo',
+    'title': title,
     'images': {
       'image700': {'url': 'https://example.com/$id.jpg'},
     },
@@ -41,6 +42,7 @@ void main() {
     WidgetTester tester,
     List<Post> posts, {
     bool swipeNextPost = true,
+    bool showOverlay = false,
   }) async {
     final changes = <int>[];
     final settings = SettingsStore()..swipeNextPost = swipeNextPost;
@@ -50,6 +52,7 @@ void main() {
         child: MaterialApp(
           home: FullscreenMediaPage(
             posts: posts,
+            showOverlay: showOverlay,
             onIndexChanged: changes.add,
           ),
         ),
@@ -99,11 +102,10 @@ void main() {
   });
 
   testWidgets('does not swipe when the setting is off', (tester) async {
-    final changes = await pumpViewer(
-      tester,
-      [photo('a'), photo('b')],
-      swipeNextPost: false,
-    );
+    final changes = await pumpViewer(tester, [
+      photo('a'),
+      photo('b'),
+    ], swipeNextPost: false);
 
     await swipeLeft(tester);
 
@@ -144,8 +146,8 @@ void main() {
     await second.up();
     await tester.pump(const Duration(milliseconds: 100));
 
-    // Double-tap zooms back to the resting scale (and then closes the
-    // viewer). Pump the started ticker and then the 170 ms animation.
+    // Double-tap returns to the resting scale. Pump the started ticker and
+    // then the 170 ms animation.
     await tester.tapAt(center);
     await tester.pump(const Duration(milliseconds: 60));
     await tester.tapAt(center);
@@ -156,5 +158,44 @@ void main() {
     await swipeLeft(tester);
 
     expect(changes, [1]);
+  });
+
+  testWidgets('double-tap on the fullscreen photo zooms in further', (
+    tester,
+  ) async {
+    await pumpViewer(tester, [photo('a')]);
+    final controller = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!;
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(1.3, 0.01));
+
+    final center = viewerCenter(tester);
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 60));
+
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(2.6, 0.01));
+    expect(find.byType(FullscreenMediaPage), findsOneWidget);
+  });
+
+  testWidgets('overlay title wraps instead of being truncated', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const title =
+        'A very long post title that should wrap across several lines in the '
+        'fullscreen overlay so every word stays readable instead of being cut '
+        'off with an ellipsis';
+    await pumpViewer(tester, [photo('a', title: title)], showOverlay: true);
+
+    final text = tester.widget<Text>(find.text(title));
+    expect(text.maxLines, isNull);
+    expect(text.overflow, isNot(TextOverflow.ellipsis));
+    expect(tester.getSize(find.text(title)).height, greaterThan(30));
+    expect(tester.takeException(), isNull);
   });
 }

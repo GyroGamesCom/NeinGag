@@ -39,10 +39,10 @@ class _FakeAppState extends AppState {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  Post photo(String id) => Post.fromJson({
+  Post photo(String id, {String? title}) => Post.fromJson({
     'id': id,
     'type': 'Photo',
-    'title': 'post $id',
+    'title': title ?? 'post $id',
     'images': {
       'image700': {'url': 'https://example.com/$id.jpg'},
     },
@@ -78,5 +78,41 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text(next), findsOneWidget);
     }
+  });
+
+  testWidgets('fullscreen media title wraps instead of truncating', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({
+      'setting_fullscreen_overlay': true,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final settings = SettingsStore();
+    await settings.load();
+    const title =
+        'A very long post title that should wrap across several lines above '
+        'the fullscreen media so every word stays readable instead of being '
+        'cut off with an ellipsis';
+    final post = photo('a', title: title);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(
+        value: _FakeAppState(settings, _FakeApi(prefs)),
+        child: MaterialApp(
+          home: PostDetailPage(post: post, initiallyExpanded: true),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final text = tester.widget<Text>(find.text(title));
+    expect(text.maxLines, isNull);
+    expect(text.overflow, isNot(TextOverflow.ellipsis));
+    expect(tester.getSize(find.text(title)).height, greaterThan(30));
+    expect(tester.takeException(), isNull);
   });
 }

@@ -58,14 +58,19 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
   /// Fullscreen photos open slightly enlarged so the picture feels edge to
   /// edge. Anything beyond this scale is the user zooming in on the picture.
   static const _photoRestingScale = 1.3;
+
+  /// Scale a double-tap zooms to from the resting photo scale. Tapping again
+  /// returns to [_photoRestingScale], so the viewer stays open while zoomed.
+  static const _photoZoomedScale = 2.6;
   static const _zoomTolerance = 0.02;
 
   final TransformationController _transform = TransformationController();
-  late final AnimationController _zoomBack = AnimationController(
+  late final AnimationController _zoomAnimationController = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 170),
   );
   Animation<Matrix4>? _zoomAnimation;
+  Offset? _doubleTapPosition;
   bool _initialZoomApplied = false;
 
   /// Set while the picture is zoomed in beyond [_restingScale]. A left swipe
@@ -97,7 +102,7 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
         : widget.initialIndex.clamp(0, widget.posts.length - 1);
     _startIndex = _index;
     _transform.addListener(_onTransformChanged);
-    _zoomBack.addListener(() {
+    _zoomAnimationController.addListener(() {
       final animation = _zoomAnimation;
       if (animation != null) _transform.value = animation.value;
     });
@@ -107,7 +112,7 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
   @override
   void dispose() {
     _transform.removeListener(_onTransformChanged);
-    _zoomBack.dispose();
+    _zoomAnimationController.dispose();
     _transform.dispose();
     super.dispose();
   }
@@ -125,17 +130,48 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
     if (!mounted || _initialZoomApplied || post == null || !post.hasImage) {
       return;
     }
-    final size = MediaQuery.sizeOf(context);
-    if (size.isEmpty) return;
+    if (MediaQuery.sizeOf(context).isEmpty) return;
     _initialZoomApplied = true;
-    const scale = _photoRestingScale;
+    _transform.value = _centeredZoomMatrix(_photoRestingScale);
+  }
+
+  Matrix4 _centeredZoomMatrix(double scale) {
+    final size = MediaQuery.sizeOf(context);
     final dx = -(size.width * (scale - 1)) / 2;
     final dy = -(size.height * (scale - 1)) / 2;
-    _transform.value = Matrix4.identity()
+    return Matrix4.identity()
       ..setEntry(0, 0, scale)
       ..setEntry(1, 1, scale)
       ..setEntry(0, 3, dx)
       ..setEntry(1, 3, dy);
+  }
+
+  /// Builds the transform for [targetScale] while keeping [focal] at the same
+  /// point on screen, so a double-tap zooms into the spot the user tapped.
+  Matrix4 _zoomMatrixAround(double targetScale, Offset focal) {
+    final current = _transform.value;
+    final currentScale = current.getMaxScaleOnAxis();
+    if (currentScale <= 0) return _centeredZoomMatrix(targetScale);
+    final ratio = targetScale / currentScale;
+    final translation = current.getTranslation();
+    final dx = focal.dx * (1 - ratio) + translation.x * ratio;
+    final dy = focal.dy * (1 - ratio) + translation.y * ratio;
+    return Matrix4.identity()
+      ..setEntry(0, 0, targetScale)
+      ..setEntry(1, 1, targetScale)
+      ..setEntry(0, 3, dx)
+      ..setEntry(1, 3, dy);
+  }
+
+  void _animateZoomTo(Matrix4 target) {
+    _zoomAnimation = Matrix4Tween(begin: _transform.value.clone(), end: target)
+        .animate(
+          CurvedAnimation(
+            parent: _zoomAnimationController,
+            curve: Curves.easeOut,
+          ),
+        );
+    _zoomAnimationController.forward(from: 0);
   }
 
   void _nextPost() {
@@ -143,6 +179,7 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
     // The previous post's video may share its live controller with a feed
     // card, so stop it explicitly before showing the next post.
     _videoKey.currentState?.pause();
+    _zoomAnimationController.stop();
     setState(() {
       _index++;
       _videoKey = GlobalKey<GagVideoPlayerState>();
@@ -157,19 +194,18 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
   void _pop() => Navigator.of(context).maybePop();
 
   void _handleDoubleTap() {
+    final focal = _doubleTapPosition;
+    _doubleTapPosition = null;
     final scale = _transform.value.getMaxScaleOnAxis();
-    if (scale <= 1.01) {
-      _pop();
+    if (scale > _restingScale + _zoomTolerance) {
+      // Double-tapping a zoomed photo steps back to the resting scale instead
+      // of leaving the viewer.
+      _animateZoomTo(_centeredZoomMatrix(_restingScale));
       return;
     }
-    final begin = _transform.value.clone();
-    _zoomAnimation = Matrix4Tween(
-      begin: begin,
-      end: Matrix4.identity(),
-    ).animate(CurvedAnimation(parent: _zoomBack, curve: Curves.easeOut));
-    _zoomBack.forward(from: 0).whenComplete(() {
-      if (mounted) _pop();
-    });
+    final size = MediaQuery.sizeOf(context);
+    final point = focal ?? Offset(size.width / 2, size.height / 2);
+    _animateZoomTo(_zoomMatrixAround(_photoZoomedScale, point));
   }
 
   @override
@@ -210,6 +246,7 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
                     child: SafeArea(
                       bottom: false,
                       child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           IconButton(
                             onPressed: _pop,
@@ -220,27 +257,41 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
                             tooltip: 'Back',
                           ),
                           Expanded(
-                            child: Text(
-                              post.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13,
+                            child: Padding(
+                              padding: const EdgeInsets.only(
+                                top: 13,
+                                right: 12,
+                                bottom: 10,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    post.title,
+                                    softWrap: true,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                      height: 1.3,
+                                    ),
+                                  ),
+                                  if (!post.hasVideo && post.hasImage) ...[
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      _isZoomedIn
+                                          ? 'Double-tap to zoom out'
+                                          : 'Double-tap to zoom in',
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                           ),
-                          if (!post.hasVideo && post.hasImage)
-                            const Padding(
-                              padding: EdgeInsets.only(right: 12),
-                              child: Text(
-                                'Double-tap to zoom out',
-                                style: TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ),
                         ],
                       ),
                     ),
@@ -278,6 +329,8 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
         image: true,
         label: post.title.isNotEmpty ? post.title : 'Post image',
         child: GestureDetector(
+          onDoubleTapDown: (details) =>
+              _doubleTapPosition = details.localPosition,
           onDoubleTap: _handleDoubleTap,
           child: InteractiveViewer(
             transformationController: _transform,
