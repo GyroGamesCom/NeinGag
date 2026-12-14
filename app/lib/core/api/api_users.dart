@@ -3,10 +3,14 @@ part of 'api.dart';
 mixin ApiUsers on ApiBase {
   /// Loads the signed-in account and refreshes the cached user.
   Future<AppUser?> refreshSelfProfile() async {
+    final version = _sessionVersion;
     final data = await _get('user-profile');
     final userJson = (data['user'] as Map?)?.cast<String, dynamic>() ?? data;
     final updated = AppUser.fromJson(userJson);
     if (updated.loginName.isEmpty) return user;
+    // A login switch or renewal finished while this profile was loading; the
+    // response belongs to the previous session and must not replace it.
+    if (version != _sessionVersion) return user;
     user = updated;
     await prefs.setString('user', jsonEncode(updated.toJson()));
     return updated;

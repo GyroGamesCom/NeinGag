@@ -9,6 +9,7 @@ import '../recents_page.dart';
 import '../saved_page.dart';
 import '../settings_page.dart';
 import '../widgets.dart';
+import 'account_switcher.dart';
 import 'drawer_widgets.dart';
 
 /// The side menu, opened by tapping the cat logo in the top bar.
@@ -31,6 +32,47 @@ class AppDrawer extends StatelessWidget {
     onOpen(page);
   }
 
+  Future<void> _openAccounts(BuildContext context) async {
+    final app = context.read<AppState>();
+    if (!app.isLoggedIn && app.savedAccounts.isEmpty) {
+      _go(context, const LoginPage());
+      return;
+    }
+    final outcome = await showAccountSwitcher(context);
+    if (!context.mounted || outcome == null) return;
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    if (outcome == AccountSwitcherOutcome.addAccount) {
+      final loggedIn = context.read<AppState>().isLoggedIn;
+      navigator.pop();
+      onOpen(LoginPage(addAccount: loggedIn));
+      return;
+    }
+    if (outcome == AccountSwitcherOutcome.viewProfile) {
+      navigator.pop();
+      onOpen(const ProfilePage());
+      return;
+    }
+    final current = context.read<AppState>();
+    final message = current.isLoggedIn
+        ? 'Switched to @${current.user?.handle ?? 'account'}'
+        : 'Browsing as guest';
+    navigator.pop();
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String _accountSubtitle(AppState app) {
+    final count = app.savedAccounts.length;
+    if (!app.isLoggedIn) {
+      return count == 0
+          ? 'Log in to vote & comment'
+          : 'Switch account · $count saved';
+    }
+    return count > 1 ? 'Switch account · $count accounts' : 'Switch account';
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
@@ -46,10 +88,8 @@ class AppDrawer extends StatelessWidget {
               const DrawerBrand(title: 'NeinGag'),
               _AccountCard(
                 app: app,
-                onTap: () => _go(
-                  context,
-                  app.isLoggedIn ? const ProfilePage() : const LoginPage(),
-                ),
+                onTap: () => _openAccounts(context),
+                subtitle: _accountSubtitle(app),
               ),
               const SizedBox(height: 14),
               FilledButton.icon(
@@ -118,16 +158,22 @@ class AppDrawer extends StatelessWidget {
 }
 
 class _AccountCard extends StatelessWidget {
-  const _AccountCard({required this.app, required this.onTap});
+  const _AccountCard({
+    required this.app,
+    required this.onTap,
+    required this.subtitle,
+  });
 
   final AppState app;
   final VoidCallback onTap;
+  final String subtitle;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final user = app.user;
     final guest = user == null || user.isGuest || !app.isLoggedIn;
+    final canSwitch = !guest || app.savedAccounts.isNotEmpty;
     return Material(
       color: scheme.surface,
       shape: RoundedRectangleBorder(
@@ -158,7 +204,9 @@ class _AccountCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      guest ? 'Log in to vote & comment' : 'View profile',
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12.5,
                         color: guest ? scheme.primary : scheme.onSurfaceVariant,
@@ -168,7 +216,12 @@ class _AccountCard extends StatelessWidget {
                   ],
                 ),
               ),
-              Icon(Icons.chevron_right_rounded, color: scheme.outline),
+              Icon(
+                canSwitch
+                    ? Icons.unfold_more_rounded
+                    : Icons.chevron_right_rounded,
+                color: scheme.outline,
+              ),
             ],
           ),
         ),

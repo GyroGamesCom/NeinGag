@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/accounts.dart';
 import '../core/api/api.dart';
 import '../core/db.dart';
 import '../core/image_cache.dart';
@@ -16,6 +17,7 @@ import 'block_lists.dart';
 class AppState extends ChangeNotifier {
   late final SharedPreferences prefs;
   late final Api api;
+  late final AccountStore accounts;
   late final SettingsStore settings;
   late final BlockLists _blockLists;
   final LocalDb db = LocalDb.instance;
@@ -38,6 +40,9 @@ class AppState extends ChangeNotifier {
   AppUser? get user => api.user;
   bool get isLoggedIn => api.isLoggedIn;
   bool get feedCanAutoplay => settings.autoplayVideos && videoAutoplayUnlocked;
+
+  /// Accounts remembered by the switcher, most recently used first.
+  List<SavedAccount> get savedAccounts => accounts.accounts;
 
   /// Human-readable name of the provider used for the current session.
   String get loginMethodName => switch (api.loginMethod) {
@@ -64,6 +69,8 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     prefs = await SharedPreferences.getInstance();
     api = Api(prefs);
+    accounts = AccountStore(prefs);
+    await accounts.load();
     settings = SettingsStore();
     await settings.load();
     _blockLists = BlockLists(api: api);
@@ -74,6 +81,9 @@ class AppState extends ChangeNotifier {
       logError('startup error: $e');
     }
     if (isLoggedIn) {
+      // Accounts created by older builds are not in the switcher yet, and the
+      // active token may have been renewed since it was last saved.
+      await accounts.saveCurrent(api);
       // Keep the cached toggles active while the cloud profile is refreshed.
       unawaited(refreshCloudContentSettings());
       unawaited(refreshNotificationUnreadCount());
@@ -174,6 +184,7 @@ class AppState extends ChangeNotifier {
         safeMode: current.safeMode,
         offensiveMode: current.offensiveMode,
       );
+      await accounts.saveCurrent(api);
       notifyListeners();
     } catch (e) {
       logError('cloud settings error: $e');
@@ -181,7 +192,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> login(String loginName, String password) async {
+    await _preserveActiveAccount();
     await api.login(loginName, password);
+    await accounts.saveCurrent(api);
     await _adoptAccountContentSettings();
     notifyListeners();
     unawaited(refreshNotificationUnreadCount());
@@ -193,12 +206,14 @@ class AppState extends ChangeNotifier {
     required String password,
     bool ageVerified = true,
   }) async {
+    await _preserveActiveAccount();
     await api.signUpWithEmail(
       email: email,
       fullName: fullName,
       password: password,
       ageVerified: ageVerified,
     );
+    await accounts.saveCurrent(api);
     await _adoptAccountContentSettings();
     notifyListeners();
     unawaited(refreshNotificationUnreadCount());
@@ -208,7 +223,9 @@ class AppState extends ChangeNotifier {
     SocialProvider provider,
     String accessToken,
   ) async {
+    await _preserveActiveAccount();
     await api.loginSocial(provider, accessToken);
+    await accounts.saveCurrent(api);
     await _adoptAccountContentSettings();
     notifyListeners();
     unawaited(refreshNotificationUnreadCount());
@@ -238,13 +255,78 @@ class AppState extends ChangeNotifier {
 
   Future<void> deleteAccount(String password) async {
     await api.deleteAccount(password);
+    await accounts.forgetCurrent(api);
+    await _leaveActiveAccount();
+  }
+
+  Future<void> refreshProfile() async {
+    await api.refreshSelfProfile();
+    await _adoptAccountContentSettings();
+    await accounts.saveCurrent(api);
+    notifyListeners();
+  }
+
+  Future<void> logout() async {
+    await accounts.forgetCurrent(api);
+    await _leaveActiveAccount();
+  }
+
+  /// Switches the active login to a saved account.
+  ///
+  /// Feed lists and their scroll controllers are deliberately left untouched,
+  /// so every tab stays exactly where the user left it while the same [Api]
+  /// instance starts sending the new account's token. An expired token renews
+  /// itself on the next request just like the active session always does.
+  Future<void> switchAccount(SavedAccount account) async {
+    if (_isActiveAccount(account)) return;
+    // A renewal that started for the old account must not overwrite the
+    // session this switch is about to install.
+    await api.renewalIdle;
+    await _preserveActiveAccount();
+    final target = accounts.byId(account.id) ?? account;
+    await api.activateSession(target.session, loginMethod: target.loginMethod);
+    await accounts.saveCurrent(api);
+    await _adoptAccountContentSettings();
+    await settings.clearPushNotificationServerData();
+    _notificationBadgeVersion++;
+    _setNotificationUnreadCount(0);
+    notifyListeners();
+    unawaited(refreshCloudContentSettings());
+    unawaited(refreshNotificationUnreadCount());
+  }
+
+  /// Leaves the signed-in account but keeps it in the switcher.
+  Future<void> switchToGuest() async {
+    if (!isLoggedIn) return;
+    await _preserveActiveAccount();
+    await _leaveActiveAccount();
+  }
+
+  /// Removes an account from the switcher. Removing the active account signs
+  /// out to guest, keeping the other saved accounts available.
+  Future<void> removeSavedAccount(SavedAccount account) async {
+    if (_isActiveAccount(account)) {
+      await logout();
+      return;
+    }
+    await accounts.remove(account);
+    notifyListeners();
+  }
+
+  Future<void> refreshGuest() async {
+    await api.guestToken();
+    notifyListeners();
+  }
+
+  /// Signs out of the active account and starts a guest session.
+  Future<void> _leaveActiveAccount() async {
     await api.logout();
     await settings.clearPushNotificationServerData();
     try {
       await api.guestToken();
     } catch (e) {
-      // The account is already gone; keep the local logout even if the
-      // follow-up guest token request fails.
+      // The account is signed out locally even when the guest token request
+      // fails; the next refreshGuest retries it.
       logError('Failed to refresh guest token: $e');
     }
     await settings.applyAccountContentPreferences(
@@ -256,28 +338,16 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refreshProfile() async {
-    await api.refreshSelfProfile();
-    await _adoptAccountContentSettings();
-    notifyListeners();
+  /// Saves the active login before another one replaces it, so a token renewed
+  /// since the account was stored is not lost.
+  Future<void> _preserveActiveAccount() async {
+    if (!isLoggedIn) return;
+    await accounts.saveCurrent(api);
   }
 
-  Future<void> logout() async {
-    await api.logout();
-    await settings.clearPushNotificationServerData();
-    await api.guestToken();
-    await settings.applyAccountContentPreferences(
-      safeMode: false,
-      offensiveMode: true,
-    );
-    _notificationBadgeVersion++;
-    _setNotificationUnreadCount(0);
-    notifyListeners();
-  }
-
-  Future<void> refreshGuest() async {
-    await api.guestToken();
-    notifyListeners();
+  bool _isActiveAccount(SavedAccount account) {
+    if (!isLoggedIn) return false;
+    return account.matchesUser(api.user);
   }
 
   Future<void> setThemeMode(ThemeMode value) async {

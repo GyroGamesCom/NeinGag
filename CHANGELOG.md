@@ -8,6 +8,11 @@ All notable changes to NeinGag are documented here. This project follows
 
 ### Added
 
+- Account switcher in the side menu: sign in with several 9GAG accounts, add
+  another account without signing out first, and switch between them (or back
+  to guest) from one sheet. Each saved account keeps its own token, profile and
+  content preferences, and switching leaves the feed lists and their scroll
+  positions untouched.
 - Download comment and reply attachments from the `···` menu: photos, GIFs
   and video comments are saved to the NeinGag gallery album like post media.
   Animated comments keep their original GIF file.

@@ -55,6 +55,11 @@ abstract class ApiBase {
 
   Future<bool>? _renewing;
 
+  /// Bumped whenever the active login is replaced (login, renewal, account
+  /// switch or logout). Responses that started under another session use it to
+  /// avoid overwriting the new account's cached profile.
+  int _sessionVersion = 0;
+
   ApiBase(this.prefs) {
     token = prefs.getString('token');
     tokenExpiry = prefs.getInt('token_expiry') ?? 0;
@@ -358,6 +363,7 @@ abstract class ApiBase {
   }
 
   Future<void> _storeSession(AuthSession session, {int? loginMethod}) async {
+    _sessionVersion++;
     token = session.token;
     tokenExpiry = session.expiry;
     user = session.user ?? user;
@@ -367,16 +373,68 @@ abstract class ApiBase {
     await prefs.setString('token', session.token);
     await prefs.setInt('token_expiry', session.expiry);
     await prefs.setInt('login_method', this.loginMethod);
-    if (session.commentAuth.isNotEmpty) {
-      await prefs.setString('comment_auth', session.commentAuth);
-    }
-    if (session.notiAuth.isNotEmpty) {
-      await prefs.setString('noti_auth', session.notiAuth);
-    }
+    await _setOrRemove('comment_auth', session.commentAuth);
+    await _setOrRemove('noti_auth', session.notiAuth);
     if (session.user != null) {
       await prefs.setString('user', jsonEncode(session.user!.toJson()));
     }
   }
+
+  Future<void> _setOrRemove(String key, String value) async {
+    if (value.isEmpty) {
+      await prefs.remove(key);
+    } else {
+      await prefs.setString(key, value);
+    }
+  }
+
+  /// The login currently in use, including the cached profile.
+  AuthSession? get activeSession {
+    final currentToken = token;
+    if (currentToken == null || currentToken.isEmpty) return null;
+    return AuthSession(
+      token: currentToken,
+      expiry: tokenExpiry,
+      user: user,
+      commentAuth: commentAuth,
+      notiAuth: notiAuth,
+    );
+  }
+
+  /// Replaces the active login with a session saved by the account switcher.
+  ///
+  /// Every credential is overwritten (or cleared) in one pass so no token,
+  /// auth hash or cached profile from the previous account leaks into the next
+  /// one.
+  Future<void> activateSession(
+    AuthSession session, {
+    required int loginMethod,
+  }) async {
+    _sessionVersion++;
+    token = session.token;
+    tokenExpiry = session.expiry;
+    user = session.user;
+    commentAuth = session.commentAuth;
+    notiAuth = session.notiAuth;
+    this.loginMethod = loginMethod;
+    await prefs.setString('token', session.token);
+    await prefs.setInt('token_expiry', session.expiry);
+    await prefs.setInt('login_method', loginMethod);
+    await _setOrRemove('comment_auth', session.commentAuth);
+    await _setOrRemove('noti_auth', session.notiAuth);
+    final currentUser = session.user;
+    if (currentUser == null) {
+      await prefs.remove('user');
+    } else {
+      await prefs.setString('user', jsonEncode(currentUser.toJson()));
+    }
+  }
+
+  /// Completes when an in-flight token renewal has finished.
+  ///
+  /// The account switcher waits for it before replacing the active session, so
+  /// a renewal that started for the old account cannot overwrite the new one.
+  Future<void> get renewalIdle async => _renewing;
 
   AuthSession _sessionFrom(
     Map<String, dynamic> data, {
@@ -452,6 +510,7 @@ abstract class ApiBase {
   }
 
   Future<void> logout() async {
+    _sessionVersion++;
     token = null;
     user = null;
     commentAuth = '';

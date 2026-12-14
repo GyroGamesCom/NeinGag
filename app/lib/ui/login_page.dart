@@ -12,7 +12,13 @@ import 'social_login_page.dart';
 enum _AuthMode { welcome, login, signup, forgot, changePassword, setPassword }
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key});
+  const LoginPage({super.key, this.addAccount = false});
+
+  /// Adds an account without signing out of the current one.
+  ///
+  /// The page keeps the regular welcome screen (so social sign-in stays
+  /// available) but hides "Continue as guest".
+  final bool addAccount;
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -305,14 +311,24 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
-  String get _title => switch (_mode) {
-    _AuthMode.welcome => 'Account',
-    _AuthMode.login => 'Log in with 9GAG',
-    _AuthMode.signup => 'Create account',
-    _AuthMode.forgot => 'Forgot password',
-    _AuthMode.changePassword => 'Change password',
-    _AuthMode.setPassword => 'Set password',
-  };
+  String get _title {
+    if (widget.addAccount) {
+      return switch (_mode) {
+        _AuthMode.welcome || _AuthMode.login => 'Add account',
+        _AuthMode.signup => 'Create account',
+        _AuthMode.forgot => 'Forgot password',
+        _AuthMode.changePassword || _AuthMode.setPassword => 'Account',
+      };
+    }
+    return switch (_mode) {
+      _AuthMode.welcome => 'Account',
+      _AuthMode.login => 'Log in with 9GAG',
+      _AuthMode.signup => 'Create account',
+      _AuthMode.forgot => 'Forgot password',
+      _AuthMode.changePassword => 'Change password',
+      _AuthMode.setPassword => 'Set password',
+    };
+  }
 
   void _openMode(_AuthMode mode) {
     setState(() {
@@ -323,6 +339,18 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   void _goBack() {
+    if (widget.addAccount) {
+      if (_mode == _AuthMode.welcome) {
+        Navigator.of(context).pop();
+        return;
+      }
+      setState(() {
+        _mode = _AuthMode.welcome;
+        _error = null;
+        _info = null;
+      });
+      return;
+    }
     if (_mode == _AuthMode.changePassword || _mode == _AuthMode.setPassword) {
       setState(() {
         _mode = _AuthMode.welcome;
@@ -347,7 +375,7 @@ class _LoginPageState extends State<LoginPage> {
     final app = context.watch<AppState>();
     final passwordMode =
         _mode == _AuthMode.changePassword || _mode == _AuthMode.setPassword;
-    final accountMode = app.isLoggedIn && !passwordMode;
+    final accountMode = app.isLoggedIn && !passwordMode && !widget.addAccount;
     final passwordView = app.isLoggedIn && passwordMode;
     final welcomeFallback = !app.isLoggedIn && passwordMode;
     return Scaffold(
@@ -428,6 +456,8 @@ class _LoginPageState extends State<LoginPage> {
         onOpenLogin: () => _openMode(_AuthMode.login),
         onOpenSignup: () => _openMode(_AuthMode.signup),
         onContinueAsGuest: () => _run(app.refreshGuest, popOnSuccess: true),
+        showGuest: !widget.addAccount,
+        addingAccount: widget.addAccount,
       ),
       _AuthMode.login => LoginForm(
         userController: _user,

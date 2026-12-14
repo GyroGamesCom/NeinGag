@@ -14,6 +14,8 @@ class WelcomeView extends StatelessWidget {
     required this.onOpenLogin,
     required this.onOpenSignup,
     required this.onContinueAsGuest,
+    this.showGuest = true,
+    this.addingAccount = false,
   });
 
   final bool busy;
@@ -22,6 +24,13 @@ class WelcomeView extends StatelessWidget {
   final VoidCallback onOpenSignup;
   final VoidCallback onContinueAsGuest;
 
+  /// Hidden when the page is adding an account to an existing session, where
+  /// a guest option would be confusing.
+  final bool showGuest;
+
+  /// Swaps the welcome copy for "add another account" wording.
+  final bool addingAccount;
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -29,14 +38,17 @@ class WelcomeView extends StatelessWidget {
       children: [
         const SizedBox(height: 8),
         Text(
-          'Welcome to 9GAG',
+          addingAccount ? 'Add another account' : 'Welcome to 9GAG',
           style: Theme.of(context).textTheme.headlineSmall
               ?.copyWith(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 8),
         Text(
-          'Log in to vote, comment, save posts and follow your favorite '
-          'creators.',
+          addingAccount
+              ? 'Sign in with a different account. Your current account stays '
+                    'signed in and can be switched back to at any time.'
+              : 'Log in to vote, comment, save posts and follow your favorite '
+                    'creators.',
           style: Theme.of(context).textTheme.bodyMedium
               ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
@@ -80,10 +92,11 @@ class WelcomeView extends StatelessWidget {
           child: const Text('Create an account with email'),
         ),
         const SizedBox(height: 18),
-        TextButton(
-          onPressed: busy ? null : onContinueAsGuest,
-          child: const Text('Continue as guest'),
-        ),
+        if (showGuest)
+          TextButton(
+            onPressed: busy ? null : onContinueAsGuest,
+            child: const Text('Continue as guest'),
+          ),
         const SizedBox(height: 8),
         Text(
           '9GAG accounts are created on 9gag.com. This unofficial client only '
