@@ -21,13 +21,15 @@ Minimal, ad-free 9GAG feed client for Android and iOS, rebuilt as a Flutter app.
 
 - **Picks up exactly where you left off.** Every feed remembers its scroll position and caches its posts locally, so coming back to it — after switching tabs or restarting the app — lands you where you stopped with content already on screen: no spinner, no scrolling to find your place again. A cache older than 10 minutes is updated quietly in the background on open.
 - **No surprise refreshes.** The feed never reloads under your finger and nothing refreshes on a timer while you read. Pull-to-refresh is optional, and double-tapping the active tab asks *“Do you want to refresh feed?”* before it clears your place and jumps to the top.
-- **Seen once, gone everywhere.** Posts you scroll past are stored in an on-device seen cache once more than half the card is visible. A post seen in Home is filtered out of Top, Trending and Fresh too, and a refresh keeps paging until it finds posts you have not seen instead of showing the same list again.
+- **Seen once, gone everywhere.** Posts you scroll past are stored in an on-device seen cache once more than half the card is visible. A post seen in Home is filtered out of Top, Trending and Fresh too, and a refresh keeps paging until it finds posts you have not seen instead of showing the same list again. Voting hides a post too: upvoted and downvoted cards leave the main feeds immediately and stay hidden across restarts (tag pages still show them).
+- **Reposts, caught by the thumbnail.** Thumbnails of posts you have seen are fingerprinted on-device, and reposts with a matching image are skipped even when another user posted them. Repost memory defaults to 90 days and can be set from 30 days to a year, or turned off, in Settings → Feed.
 - **Fast and battery-friendly.** No polling, no background workers, no analytics or ad SDKs. Android traffic runs through native OkHttp with connection reuse, lists build lazily, scroll saving is debounced, only one inline video plays at a time, off-screen players are paused and disposed, and caches stay bounded (80 MB / 300 images in memory, 250 images on disk).
 - **Recents, without saving.** Every post you scroll past is kept in a local Recents list, so you can find it again even if you never upvoted or saved it.
 - **Replies and sub-replies nest visibly.** Comment threads are drawn as a tree, so an answer stays indented under the reply it answers instead of collapsing into 9GAG's flat second level. Replies that open with an `@name` are grouped under the comment they address, each group with its own expand/collapse controls, and the **Nest sub-replies** setting switches the extra depth off again.
-- **Private by default.** Seen history, scroll positions, settings and saved posts stay on your device. Browsing works as a guest, with no telemetry and no consent popups.
-- **A complete client, not just a viewer.** 9GAG, email, Google, Facebook and Apple sign-in; switch between several saved accounts from the side menu without losing your feed position; post creation with photo, GIF or video; nested comments and replies with photo, GIF or video attachments; profiles; search and tag pages; saved posts; block lists; push-notification settings.
-- **Made to be tuned.** Light, dark or automatic theme, dim screen, auto-hiding floating tab bar, autoplay and keep-playing controls, gesture toggles, “show seen posts”, pull-to-refresh, sub-reply nesting, a rearrangeable post action row and cache clearing.
+- **Comments that keep up.** Comments and replies can carry a photo, GIF or video from the gallery or camera; GIFs animate inline, videos play in the fullscreen comment viewer, and any attachment can be downloaded from the `···` menu. Tapping a notification opens the notified post and scrolls straight to the comment — even a reply deeper in the thread.
+- **Private by default.** Seen history, repost fingerprints, scroll positions, settings and saved posts stay on your device. Browsing works as a guest, with no telemetry and no consent popups.
+- **A complete client, not just a viewer.** 9GAG, email, Google, Facebook and Apple sign-in; a side-menu account switcher that keeps several accounts signed in and swaps them without losing your feed position; post creation with photo, GIF or video; nested comments and replies with photo, GIF or video attachments; profiles; search and tag pages; saved posts; custom interests; notification inbox; block lists; push-notification settings.
+- **Made to be tuned.** Light, dark or automatic theme, dim screen, auto-hiding floating tab bar, autoplay and a video sound toggle (muted by default), keep-playing controls, opt-in swipe-for-next-post that respects photo zoom, “show seen posts”, hide reposts and their memory, pull-to-refresh, sub-reply nesting, a rearrangeable post action row and cache clearing.
 
 ## NeinGag vs. the official app
 
@@ -66,16 +68,18 @@ without a connection. Comments, search and fresh pages need the network.
 
 **How does the app avoid showing the same post twice?**
 Once more than half of a post card is visible, its ID goes into a local seen
-cache. Home, Top, Trending and Fresh all filter against that one cache, so a
-post seen in one feed is not repeated in another. Tag pages, search, profiles,
-Saved and Recents intentionally still show seen posts. Turn filtering off with
-Settings → Show seen posts, or clear the history there.
+cache, and its thumbnail is fingerprinted so matching reposts from other
+users are hidden too. Home, Top, Trending and Fresh all filter against that
+one cache, and posts you upvote or downvote are removed from those feeds as
+well. Tag pages, search, profiles, Saved and Recents intentionally still show
+seen and voted posts. Turn filtering off with Settings → Show seen posts, or
+clear the history and repost memory in Settings → Feed.
 
 **What data leaves my device?**
 Only the requests needed to talk to 9GAG and, if you choose it, your social
 login provider. There is no telemetry, crash reporting or advertising ID
-access. Seen history, scroll positions, settings and local saves never leave
-the phone.
+access. Seen history, repost fingerprints, scroll positions, settings and local
+saves never leave the phone.
 
 **Why does it open instantly?**
 Each feed's posts and scroll position are stored in a local SQLite cache and
@@ -109,15 +113,15 @@ Prebuilt binaries live in [`builds/`](builds/) — see
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| Android | [`NeinGag-1.1.0-universal.apk`](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.1.0/NeinGag-1.1.0-universal.apk) (37 MB, all ARM devices) · [arm64-v8a](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.1.0/NeinGag-1.1.0-arm64-v8a.apk) (21 MB) · [armeabi-v7a](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.1.0/NeinGag-1.1.0-armeabi-v7a.apk) (18 MB) | Android 7.0+ |
-| iOS | [`NeinGag-1.1.0-unsigned.ipa`](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.1.0/NeinGag-1.1.0-unsigned.ipa) — sign with Sideloadly/AltStore/Xcode | iOS 15.0+ |
+| Android | [`NeinGag-1.2.0-universal.apk`](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.2.0/NeinGag-1.2.0-universal.apk) (38 MB, all ARM devices) · [arm64-v8a](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.2.0/NeinGag-1.2.0-arm64-v8a.apk) (21 MB) · [armeabi-v7a](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.2.0/NeinGag-1.2.0-armeabi-v7a.apk) (19 MB) | Android 7.0+ |
+| iOS | [`NeinGag-1.2.0-unsigned.ipa`](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.2.0/NeinGag-1.2.0-unsigned.ipa) — sign with Sideloadly/AltStore/Xcode | iOS 15.0+ |
 
 **Android:** open the APK, allow "Install unknown apps" when asked, confirm.
 **iOS:** Apple does not allow unsigned apps, so the `.ipa` must be signed with
 your own Apple ID (Sideloadly, AltStore, or Xcode) — a free Apple ID signature
 lasts 7 days.
 
-Verify downloads with [`SHA256SUMS.txt`](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.1.0/SHA256SUMS.txt).
+Verify downloads with [`SHA256SUMS.txt`](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.2.0/SHA256SUMS.txt).
 All downloads are hosted on the [Releases](https://github.com/GyroGamesCom/NeinGag/releases) page.
 
 ## Repository layout

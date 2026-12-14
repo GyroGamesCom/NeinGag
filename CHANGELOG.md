@@ -4,10 +4,19 @@ All notable changes to NeinGag are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-14
 
 ### Added
 
+- Repost detection compares perceptual hashes of seen post thumbnails on-device
+  and skips reposts with a matching image, even from another user. Repost
+  memory defaults to 90 days, can be set from 30 days to a year, or turned off
+  in Settings → Feed.
+- Video sound toggle, muted by default. Sound can be switched on or off from
+  the top bar or Settings → Media.
+- Delete actions for posts, comments and replies, plus comment editing by
+  deleting and reposting the updated text while keeping any leading `@name`
+  mention.
 - Upvoted and downvoted posts are hidden from the main feeds (Home, Top,
   Trending and Fresh). Voting removes the card immediately, the choice is
   remembered locally across restarts, and tag pages still show voted posts.
@@ -49,6 +58,10 @@ All notable changes to NeinGag are documented here. This project follows
 
 ### Fixed
 
+- GIF comments animate inline again, and a second media pick is blocked while
+  the first is still loading.
+- Media pickers wait for the action sheet to dismiss before opening.
+- The media viewer's back arrow matches the rest of the app.
 - Long post titles in the fullscreen media viewer and overlay now wrap onto
   multiple lines instead of being cut off with an ellipsis.
 - Double-tapping a fullscreen photo now zooms in further (1.3× to 2.6×)
@@ -147,5 +160,6 @@ First public release.
 - Push notifications are settings parity; the app does not register for
   remote push delivery.
 
+[1.2.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.2.0
 [1.1.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.1.0
 [1.0.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.0.0

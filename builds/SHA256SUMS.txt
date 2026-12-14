@@ -1,4 +1,4 @@
-252a6f37fda5f7d0e68713690f1ffb7a370fd7ddd0d56f925f0e213235eefe67  android/NeinGag-1.1.0-arm64-v8a.apk
-9ec5e3aca11b372fae45ce6ec04fee13a63ac8d5df7fd93449a0d5c82cb251fa  android/NeinGag-1.1.0-armeabi-v7a.apk
-9462d2380443d139df977f618c9cd582a5c2ec45426dd8dfb3f31a1233a76521  android/NeinGag-1.1.0-universal.apk
-316b1f7395a0249c2e6c3a857426875f7bee3006fe1fdc5ee306ea8433cb5598  ios/NeinGag-1.1.0-unsigned.ipa
+e25fa32713f6e23324b71ba0ac5c83b82f0844a13e4c6a1fb237aefadea1d1ca  android/NeinGag-1.2.0-arm64-v8a.apk
+e7ba18742d48878b36c54ab438cbedebb5095900a4f4ccc9aac5facf670504c7  android/NeinGag-1.2.0-armeabi-v7a.apk
+b4d5b38cf05a2fcc84ca036d83d8d116ee85f6f20843b33a133b5831b683e079  android/NeinGag-1.2.0-universal.apk
+739db0bca49991ee6804bc8b8aed44284be7fe4bc295e005aa2b8fc618707376  ios/NeinGag-1.2.0-unsigned.ipa
