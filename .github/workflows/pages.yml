@@ -35,6 +35,24 @@ jobs:
         with:
           path: website
 
+      # The deploy API can briefly lag behind a just-finalized artifact.
+      - name: Wait for Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 30); do
+            count=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" \
+              --jq '[.artifacts[] | select(.name == "github-pages" and (.expired | not))] | length')
+            if [ "$count" -gt 0 ]; then
+              echo "Pages artifact is ready."
+              exit 0
+            fi
+            echo "Waiting for Pages artifact... ($attempt)"
+            sleep 2
+          done
+          echo "Pages artifact did not appear." >&2
+          exit 1
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
