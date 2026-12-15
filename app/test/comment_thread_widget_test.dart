@@ -74,14 +74,20 @@ void main() {
     expect(find.text('first'), findsOneWidget);
     expect(find.text('@bob second'), findsOneWidget);
 
-    // Tapping the vertical rail itself must not collapse the thread.
+    // Tapping the vertical rail collapses the thread's replies.
     final railX =
         CommentTile.horizontalPadding + CommentTile.avatarRadius(0) - 1;
     final secondRowY = tester.getTopLeft(find.text('@bob second')).dy;
     await tester.tapAt(Offset(railX, secondRowY));
     await tester.pump();
+    expect(find.text('@bob second'), findsNothing);
+    expect(find.text('first'), findsNothing);
+    expect(find.text('Show 2 replies'), findsOneWidget);
+
+    // Expanding again restores the replies and the rail stays tappable.
+    await tester.tap(find.text('Show 2 replies'));
+    await tester.pump();
     expect(find.text('@bob second'), findsOneWidget);
-    expect(find.text('Hide reply'), findsOneWidget);
 
     // The nested one-child row says "Hide reply"; the root says "Hide
     // replies". Tapping the nested control must only close that sub-thread.

@@ -91,6 +91,7 @@ class CommentThread extends StatelessWidget {
               child: Center(
                 child: SizedBox(
                   width: _railWidth,
+                  height: double.infinity,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       color: Theme.of(context).colorScheme.outlineVariant,
