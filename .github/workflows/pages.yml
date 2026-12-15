@@ -30,6 +30,10 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v6
 
+      # Bust the 10-minute Pages CDN/browser cache whenever CSS or JS changes.
+      - name: Stamp asset versions
+        run: sed -i "s/__ASSET_VERSION__/${GITHUB_SHA::7}/g" website/index.html
+
       - name: Upload site artifact
         uses: actions/upload-pages-artifact@v5
         with:

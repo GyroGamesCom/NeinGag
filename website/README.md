@@ -16,6 +16,10 @@ Everything is plain HTML, CSS and JavaScript with no build step:
 - `assets/` — copies of the app icon, screenshots and feature tour from the
   repository root
 
+The `__ASSET_VERSION__` placeholders on `styles.css` and `app.js` are replaced
+with the commit SHA during deployment so browsers do not keep serving cached
+CSS/JS for up to 10 minutes after an update.
+
 Download links point at the latest GitHub release automatically; if JavaScript
 or the GitHub API is unavailable, the static `v1.3.0` links in `index.html` are
 used instead.
