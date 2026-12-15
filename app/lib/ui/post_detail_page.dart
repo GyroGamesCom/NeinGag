@@ -527,6 +527,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
                         settings.autoplayVideos &&
                         _stage != _ViewerStage.comments,
                     soundEnabled: settings.videoSound,
+                    onToggleSound: () {
+                      final app = context.read<AppState>();
+                      app.setVideoSound(!app.settings.videoSound);
+                    },
                     fallbackImageUrl: post.imageUrl,
                     initialPosition: _index == _startIndex
                         ? widget.initialVideoPosition

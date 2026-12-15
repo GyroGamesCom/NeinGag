@@ -663,6 +663,10 @@ class _PostCardState extends State<PostCard> {
                     url: video,
                     autoPlay: false,
                     soundEnabled: videoSound,
+                    onToggleSound: () {
+                      final app = context.read<AppState>();
+                      app.setVideoSound(!app.settings.videoSound);
+                    },
                     showControls: true,
                     fallbackImageUrl: image,
                     feedMode: true,

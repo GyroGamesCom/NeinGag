@@ -104,16 +104,20 @@ class RootTopBar extends StatelessWidget {
                       ),
                       onPressed: onToggleAutoplay,
                     ),
-                    IconButton(
-                      tooltip: app.settings.videoSound
-                          ? 'Turn video sound off'
-                          : 'Turn video sound on',
-                      icon: Icon(
-                        app.settings.videoSound
-                            ? Icons.volume_up
-                            : Icons.volume_off,
-                      ),
-                      onPressed: onToggleVideoSound,
+                    ListenableBuilder(
+                      listenable: app.settings,
+                      builder: (context, _) {
+                        final soundOn = app.settings.videoSound;
+                        return IconButton(
+                          tooltip: soundOn
+                              ? 'Turn video sound off'
+                              : 'Turn video sound on',
+                          icon: Icon(
+                            soundOn ? Icons.volume_up : Icons.volume_off,
+                          ),
+                          onPressed: onToggleVideoSound,
+                        );
+                      },
                     ),
                     IconButton(
                       tooltip: 'Search',

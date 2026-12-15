@@ -106,6 +106,7 @@ class GagVideoPlayer extends StatefulWidget {
     this.initialPosition,
     this.onDoubleTap,
     this.onTap,
+    this.onToggleSound,
     this.onFullscreen,
     this.onPositionChanged,
     this.feedMode = false,
@@ -128,6 +129,10 @@ class GagVideoPlayer extends StatefulWidget {
   /// When set, tapping the video surface calls this instead of toggling
   /// playback. The central play button still toggles playback.
   final VoidCallback? onTap;
+
+  /// Toggles the shared video sound state. When provided, the controls show a
+  /// speaker button whose icon reflects [soundEnabled].
+  final VoidCallback? onToggleSound;
   final VoidCallback? onFullscreen;
   final ValueChanged<Duration>? onPositionChanged;
 
@@ -468,6 +473,21 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
                     ),
                   ),
                   const Spacer(),
+                  if (widget.onToggleSound != null)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: widget.onToggleSound,
+                      icon: Icon(
+                        widget.soundEnabled
+                            ? Icons.volume_up
+                            : Icons.volume_off,
+                        color: Colors.white,
+                        size: 22,
+                      ),
+                      tooltip: widget.soundEnabled
+                          ? 'Mute video sound'
+                          : 'Unmute video sound',
+                    ),
                   if (widget.onFullscreen != null)
                     IconButton(
                       visualDensity: VisualDensity.compact,

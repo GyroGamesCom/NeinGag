@@ -351,6 +351,10 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
         url: post.videoUrl!,
         autoPlay: true,
         soundEnabled: context.watch<AppState>().settings.videoSound,
+        onToggleSound: () {
+          final app = context.read<AppState>();
+          app.setVideoSound(!app.settings.videoSound);
+        },
         fallbackImageUrl: post.imageUrl,
         initialPosition: isStart ? widget.initialVideoPosition : null,
         onPositionChanged: isStart ? widget.onPositionChanged : null,

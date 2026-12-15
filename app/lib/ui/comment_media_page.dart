@@ -286,6 +286,10 @@ class _CommentMediaPageState extends State<CommentMediaPage> {
               url: widget.comment.mediaVideoUrl,
               autoPlay: true,
               soundEnabled: context.watch<AppState>().settings.videoSound,
+              onToggleSound: () {
+                final app = context.read<AppState>();
+                app.setVideoSound(!app.settings.videoSound);
+              },
               fallbackImageUrl: fallback.isEmpty ? null : fallback,
               safeBottom: true,
               // Pause a feed video that is still playing behind the thread.
