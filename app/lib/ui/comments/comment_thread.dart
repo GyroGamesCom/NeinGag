@@ -110,10 +110,12 @@ class CommentThread extends StatelessWidget {
 
   static const _railWidth = 2.0;
   static const _railHitWidth = 20.0;
+  static const _branchRadius = 8.0;
 
   /// Draws the branch from the parent thread's vertical rail to this row's
-  /// avatar. It lives in this row's coordinate space, so it follows the row
-  /// exactly even when earlier siblings have different heights.
+  /// avatar. It starts as a vertical segment on the rail and curves smoothly
+  /// into the horizontal branch. It lives in this row's coordinate space, so
+  /// it follows the row exactly even when earlier siblings differ in height.
   Widget _withParentConnector(BuildContext context, Widget child) {
     final overhang = connectorOverhang;
     if (overhang == null || overhang <= 0) return child;
@@ -123,15 +125,20 @@ class CommentThread extends StatelessWidget {
       clipBehavior: Clip.none,
       children: [
         Positioned(
-          left: -overhang,
-          top: centerY - _railWidth / 2,
-          width: overhang + CommentTile.horizontalPadding + avatarRadius,
-          height: _railWidth,
+          left: -overhang - _railWidth / 2,
+          top: centerY - _branchRadius,
+          width:
+              overhang +
+              _railWidth / 2 +
+              CommentTile.horizontalPadding +
+              avatarRadius,
+          height: _branchRadius + _railWidth / 2,
           child: IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
+            child: CustomPaint(
+              painter: _CurvedBranchPainter(
                 color: Theme.of(context).colorScheme.outlineVariant,
-                borderRadius: BorderRadius.circular(_railWidth),
+                radius: _branchRadius,
+                strokeWidth: _railWidth,
               ),
             ),
           ),
@@ -174,4 +181,39 @@ class CommentThread extends StatelessWidget {
       ),
     );
   }
+}
+
+class _CurvedBranchPainter extends CustomPainter {
+  const _CurvedBranchPainter({
+    required this.color,
+    required this.radius,
+    required this.strokeWidth,
+  });
+
+  final Color color;
+  final double radius;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final axisX = strokeWidth / 2;
+    final path = Path()
+      ..moveTo(axisX, 0)
+      ..quadraticBezierTo(axisX, radius, axisX + radius, radius)
+      ..lineTo(size.width, radius);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CurvedBranchPainter oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.radius != radius ||
+      oldDelegate.strokeWidth != strokeWidth;
 }
