@@ -4,7 +4,18 @@ All notable changes to NeinGag are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.3.0] - 2026-12-15
+
+### Added
+
+- Animated post viewer transitions: opening a photo flies it from the feed card
+  into the viewer, comments open as a rising sheet, and other detail pages use a
+  gentle fade and scale instead of an instant screen swap.
+- Focused comment threads: "Continue this thread" opens the deeper replies as a
+  focused thread with back navigation and a right-swipe return, remembering
+  your place in the parent thread.
+- Tapping the vertical rail of a comment thread collapses it, and reply
+  branches curve into the rail.
 
 ### Changed
 
@@ -185,6 +196,7 @@ First public release.
 - Push notifications are settings parity; the app does not register for
   remote push delivery.
 
+[1.3.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.3.0
 [1.2.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.2.0
 [1.1.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.1.0
 [1.0.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.0.0

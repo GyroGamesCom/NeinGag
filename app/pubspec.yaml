@@ -1,7 +1,7 @@
 name: neingag
 description: NeinGag — a minimal, ad-free feed client with feed tabs, profiles, comments and offline seen-state.
 publish_to: 'none'
-version: 1.2.0+3
+version: 1.3.0+4
 
 environment:
   sdk: ^3.13.0
