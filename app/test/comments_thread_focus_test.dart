@@ -14,13 +14,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'fakes.dart';
 
 class _FakeApi extends Api {
-  _FakeApi(super.prefs, this._comments);
+  _FakeApi(super.prefs, this._comments, {this._anchored = const {}});
 
   final List<Comment> _comments;
+  final Map<String, List<Comment>> _anchored;
 
   @override
   Future<CommentPage> comments(Post post, {String? cursor}) async =>
       CommentPage(_comments, null);
+
+  @override
+  Future<CommentPage> anchoredComments(
+    Post post,
+    String commentId, {
+    required int level,
+    int count = 50,
+  }) async => CommentPage(_anchored[commentId] ?? const [], null);
 }
 
 class _FakeAppState extends AppState {
@@ -45,9 +54,11 @@ Comment comment(
   int timestamp, {
   required String text,
   int level = 2,
+  String parent = '',
 }) {
   return Comment.fromJson({
     'commentId': id,
+    'parent': parent,
     'text': text,
     'level': level,
     'timestamp': timestamp,
@@ -176,4 +187,109 @@ void main() {
     await tester.pumpAndSettle();
     expect(outerSwipes, 1);
   });
+
+  testWidgets(
+    'notification focus reveals a reply deeper than the inline nesting cutoff',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settings = SettingsStore();
+      await settings.load();
+
+      final root = comment('root', 'alice', 100, text: 'root', level: 1)
+        ..childrenTotal = 3;
+      root.replies.addAll([
+        comment('r1', 'bob', 110, text: 'first reply'),
+        comment('r2', 'carol', 120, text: '@bob second reply'),
+        comment('r3', 'dave', 130, text: '@carol notified reply'),
+      ]);
+      root.repliesLoaded = true;
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: _FakeAppState(settings, _FakeApi(prefs, [root])),
+          child: MaterialApp(
+            home: Scaffold(
+              body: CommentsPage(
+                post: post(),
+                embedded: true,
+                focusCommentId: 'r3',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // r3 cannot be drawn inline below the nesting cutoff, so the page opens
+      // its parent as a focused thread and lands on the notified reply.
+      expect(find.text('Thread'), findsOneWidget);
+      expect(find.text('@carol notified reply'), findsOneWidget);
+      expect(find.text('root'), findsNothing);
+
+      await tester.tap(find.byTooltip('Back to all comments'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('root'), findsOneWidget);
+      expect(find.text('first reply'), findsOneWidget);
+      expect(find.text('@bob second reply'), findsOneWidget);
+      expect(find.text('@carol notified reply'), findsNothing);
+      expect(find.text('Continue this thread'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'notification focus loads an anchored reply beyond the first page',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settings = SettingsStore();
+      await settings.load();
+
+      final root = comment('root', 'alice', 100, text: 'root', level: 1)
+        ..childrenTotal = 3;
+      final replies = [
+        comment('r1', 'bob', 110, text: 'first reply', parent: 'root'),
+        comment('r2', 'carol', 120, text: '@bob second reply', parent: 'root'),
+        comment(
+          'r3',
+          'dave',
+          130,
+          text: '@carol anchored reply',
+          parent: 'root',
+        ),
+      ];
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: _FakeAppState(
+            settings,
+            _FakeApi(prefs, [root], anchored: {'r3': replies}),
+          ),
+          child: MaterialApp(
+            home: Scaffold(
+              body: CommentsPage(
+                post: post(),
+                embedded: true,
+                focusCommentId: 'r3',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Thread'), findsOneWidget);
+      expect(find.text('@carol anchored reply'), findsOneWidget);
+      expect(find.text('@bob second reply'), findsOneWidget);
+    },
+  );
 }

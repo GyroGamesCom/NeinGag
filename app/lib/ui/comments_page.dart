@@ -627,6 +627,17 @@ class _CommentsPageState extends State<CommentsPage> {
     return null;
   }
 
+  /// The rendered nodes from [root] down to [id], or null when [id] is not in
+  /// the tree.
+  List<CommentTreeNode>? _nodePath(CommentTreeNode root, String id) {
+    if (root.comment.id == id) return [root];
+    for (final child in root.replies) {
+      final path = _nodePath(child, id);
+      if (path != null) return [root, ...path];
+    }
+    return null;
+  }
+
   /// Finds [comment]'s row in its current rendered thread.
   CommentTreeNode? _displayNode(Comment comment) {
     final root = _topLevelThreadOf(comment);
@@ -825,7 +836,30 @@ class _CommentsPageState extends State<CommentsPage> {
   /// Scrolls [comment] into view and marks it as the highlighted row.
   void _revealCommentNode(Comment comment) {
     if (_focusRevealed) return;
-    setState(() => _expandPath(_comments, comment.id));
+    final nestSubReplies = context.read<AppState>().settings.nestSubReplies;
+    final root = _topLevelThreadOf(comment);
+    List<CommentTreeNode>? path;
+    if (root != null) {
+      final tree = buildCommentTree(
+        root,
+        nestSubReplies: nestSubReplies,
+        replyTargets: _replyTargets,
+      );
+      path = _nodePath(tree, comment.id);
+    }
+    setState(() {
+      _expandPath(_comments, comment.id);
+      // A notified comment is what the reader asked to see, even when the
+      // "Hide offensive comments" placeholder would otherwise mask it.
+      if (comment.isOffensive) comment.offensiveRevealed = true;
+    });
+    // Rows past the inline nesting cutoff are never built in the full list,
+    // which used to leave the reveal scrolling to the "Load more comments"
+    // footer without finding the target. Opening its parent as a focused
+    // thread keeps the notified reply (now one level deep) visible in context.
+    if (path != null && path.length - 1 > CommentThread.maxInlineDepth) {
+      _focusThread(path[path.length - 2].comment.id);
+    }
     _scrollToFocusKey(attempt: 0);
   }
 
