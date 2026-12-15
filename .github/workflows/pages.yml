@@ -27,17 +27,30 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install website build dependencies
+        working-directory: website
+        run: npm ci
+
+      # Minifies HTML, CSS, JS and the manifest, stamps cache-busting asset
+      # versions and writes the deployable site to website/dist.
+      - name: Build minified site
+        working-directory: website
+        run: npm run build -- --version "${GITHUB_SHA::7}"
+
       - name: Configure Pages
         uses: actions/configure-pages@v6
-
-      # Bust the 10-minute Pages CDN/browser cache whenever CSS or JS changes.
-      - name: Stamp asset versions
-        run: sed -i "s/__ASSET_VERSION__/${GITHUB_SHA::7}/g" website/index.html website/manifest.webmanifest
 
       - name: Upload site artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: website
+          path: website/dist
 
       # The deploy API can briefly lag behind a just-finalized artifact.
       - name: Wait for Pages artifact

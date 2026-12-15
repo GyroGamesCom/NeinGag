@@ -12,6 +12,10 @@ All notable changes to NeinGag are documented here. This project follows
   <https://gyrogamescom.github.io/NeinGag/> by the `Pages` workflow. It presents
   features, screenshots, a comparison with the official app, download links for
   the latest release, installation steps and FAQ.
+- Website SEO metadata: canonical URL, robots/Open Graph/Twitter tags, JSON-LD
+  structured data, `robots.txt` and `sitemap.xml`.
+- The Pages workflow builds a minified site (`website/dist/`) with `npm run
+  build`, minifying HTML, CSS, JavaScript and the web manifest on every deploy.
 
 ## [1.3.0] - 2026-12-15
 

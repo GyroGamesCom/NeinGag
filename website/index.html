@@ -5,25 +5,38 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>NeinGag — a minimal, ad-free 9GAG client for Android &amp; iOS</title>
   <meta name="description" content="NeinGag is an open-source, ad-free 9GAG feed client for Android and iOS. No ads, no analytics, no background polling — instant starts, local seen history and nested comments.">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <meta name="author" content="GyroGamesCom">
+  <meta name="application-name" content="NeinGag">
+  <meta name="keywords" content="NeinGag, 9GAG client, ad-free 9GAG, 9GAG without ads, open source 9GAG app, Android APK, iOS IPA, Flutter">
+  <link rel="canonical" href="https://gyrogamescom.github.io/NeinGag/">
   <meta name="theme-color" content="#E5312B" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0B0B0E" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
 
   <meta property="og:type" content="website">
+  <meta property="og:site_name" content="NeinGag">
+  <meta property="og:locale" content="en_US">
   <meta property="og:title" content="NeinGag — 9GAG without the noise">
   <meta property="og:description" content="Minimal, ad-free 9GAG feed client for Android and iOS. Open source, MIT licensed, no trackers.">
   <meta property="og:url" content="https://gyrogamescom.github.io/NeinGag/">
   <meta property="og:image" content="https://gyrogamescom.github.io/NeinGag/assets/design/icon-rounded-512.png">
+  <meta property="og:image:width" content="512">
+  <meta property="og:image:height" content="512">
+  <meta property="og:image:alt" content="NeinGag cat logo on a red rounded square">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="NeinGag — 9GAG without the noise">
   <meta name="twitter:description" content="Minimal, ad-free 9GAG feed client for Android and iOS. Open source, MIT licensed, no trackers.">
   <meta name="twitter:image" content="https://gyrogamescom.github.io/NeinGag/assets/design/icon-rounded-512.png">
+  <meta name="twitter:image:alt" content="NeinGag cat logo on a red rounded square">
 
   <link rel="icon" href="favicon.ico?v=__ASSET_VERSION__" sizes="any">
   <link rel="icon" type="image/png" sizes="48x48" href="assets/design/icon-rounded-48.png?v=__ASSET_VERSION__">
   <link rel="icon" type="image/png" sizes="192x192" href="assets/design/icon-rounded-192.png?v=__ASSET_VERSION__">
   <link rel="apple-touch-icon" href="assets/design/icon-rounded-192.png?v=__ASSET_VERSION__">
   <link rel="manifest" href="manifest.webmanifest?v=__ASSET_VERSION__">
+  <link rel="preload" as="image" href="assets/screenshots/feed.png" fetchpriority="high">
+  <link rel="preconnect" href="https://api.github.com" crossorigin>
   <link rel="stylesheet" href="styles.css?v=__ASSET_VERSION__">
   <noscript><style>.reveal { opacity: 1; transform: none; }</style></noscript>
 
@@ -400,7 +413,7 @@
         <div class="showcase-grid">
           <figure class="tour-card reveal">
             <div class="tour-frame">
-              <img src="assets/screenshots/feature-tour.gif" alt="Animated tour of NeinGag features" loading="lazy">
+              <img src="assets/screenshots/feature-tour.gif" width="540" height="1200" alt="Animated tour of NeinGag features" loading="lazy">
             </div>
             <figcaption>
               <strong>Feature tour</strong>
@@ -705,6 +718,88 @@
     </figure>
     <button class="lightbox-nav next" id="lightbox-next" type="button" aria-label="Next screenshot">›</button>
   </div>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://gyrogamescom.github.io/NeinGag/#website",
+        "url": "https://gyrogamescom.github.io/NeinGag/",
+        "name": "NeinGag",
+        "description": "Open-source, ad-free 9GAG feed client for Android and iOS.",
+        "inLanguage": "en",
+        "publisher": { "@id": "https://gyrogamescom.github.io/NeinGag/#organization" }
+      },
+      {
+        "@type": "Organization",
+        "@id": "https://gyrogamescom.github.io/NeinGag/#organization",
+        "name": "GyroGamesCom",
+        "url": "https://github.com/GyroGamesCom",
+        "logo": "https://gyrogamescom.github.io/NeinGag/assets/design/icon-rounded-512.png"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://gyrogamescom.github.io/NeinGag/#app",
+        "name": "NeinGag",
+        "applicationCategory": "SocialNetworkingApplication",
+        "operatingSystem": "Android 7.0+, iOS 15.0+",
+        "description": "Minimal, ad-free 9GAG feed client for Android and iOS with instant starts, local seen history, repost detection and nested comments.",
+        "url": "https://gyrogamescom.github.io/NeinGag/",
+        "downloadUrl": "https://github.com/GyroGamesCom/NeinGag/releases/latest",
+        "softwareVersion": "1.3.0",
+        "license": "https://opensource.org/licenses/MIT",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "author": { "@id": "https://gyrogamescom.github.io/NeinGag/#organization" },
+        "image": "https://gyrogamescom.github.io/NeinGag/assets/design/icon-rounded-512.png",
+        "screenshot": "https://gyrogamescom.github.io/NeinGag/assets/screenshots/feed.png"
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://gyrogamescom.github.io/NeinGag/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is NeinGag really ad-free?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Yes. No ads, sponsored posts, analytics SDKs, tracking pixels or consent popups. Requests go to 9GAG's API and media hosts, plus the login provider you choose for social sign-in." }
+          },
+          {
+            "@type": "Question",
+            "name": "Do I need an account?",
+            "acceptedAnswer": { "@type": "Answer", "text": "No. Browsing, searching and reading comments work as a guest. Sign in only for voting, posting, commenting, saving and your profile." }
+          },
+          {
+            "@type": "Question",
+            "name": "Does it work offline?",
+            "acceptedAnswer": { "@type": "Answer", "text": "The last page of each feed, its scroll position and your seen history are cached locally, so the app opens instantly and the cached feed stays readable without a connection. Comments, search and fresh pages need the network." }
+          },
+          {
+            "@type": "Question",
+            "name": "How does the app avoid showing the same post twice?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Once more than half of a post card is visible, its ID goes into a local seen cache, and its thumbnail is fingerprinted so matching reposts from other users are hidden too. Home, Top, Trending and Fresh all filter against that one cache. Tag pages, search, profiles, Saved and Recents intentionally still show seen and voted posts." }
+          },
+          {
+            "@type": "Question",
+            "name": "What data leaves my device?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Only the requests needed to talk to 9GAG and, if you choose it, your social login provider. There is no telemetry, crash reporting or advertising ID access. Seen history, repost fingerprints, scroll positions, settings and local saves never leave the phone." }
+          },
+          {
+            "@type": "Question",
+            "name": "Why isn't there a web version of the app?",
+            "acceptedAnswer": { "@type": "Answer", "text": "NeinGag is built as a native Flutter client for Android and iOS with platform plugins (SQLite cache, native HTTP stack, video playback and WebView sign-in). The project site you are reading is static and hosted on GitHub Pages." }
+          },
+          {
+            "@type": "Question",
+            "name": "Is NeinGag affiliated with 9GAG?",
+            "acceptedAnswer": { "@type": "Answer", "text": "No. It is an unofficial client for personal and educational use, released under the MIT license. The API is unofficial and may change at any time; respect 9GAG's terms and content rights." }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
 
   <script src="app.js?v=__ASSET_VERSION__" defer></script>
 </body>

@@ -1,0 +1,16 @@
+{
+  "name": "neingag-website",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Static project site for NeinGag, built and minified for GitHub Pages.",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "preview": "python3 -m http.server 8000 --directory dist"
+  },
+  "devDependencies": {
+    "clean-css": "^5.3.3",
+    "html-minifier-terser": "^7.2.0",
+    "terser": "^5.51.4"
+  }
+}

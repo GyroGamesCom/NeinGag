@@ -16,3 +16,7 @@ app/android/local.properties
 app/.idea/
 app/*.iml
 app/android/.kotlin/
+
+# Website build output and npm dependencies.
+website/node_modules/
+website/dist/
