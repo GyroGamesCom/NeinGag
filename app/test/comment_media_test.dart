@@ -70,4 +70,68 @@ void main() {
 
     expect(imageUrls(tester), ['https://example.com/still.webp']);
   });
+
+  testWidgets('animated MP4 comment media never loads the video as an image', (
+    tester,
+  ) async {
+    final comment = Comment.fromJson({
+      'commentId': 'c_mp4',
+      'text': '',
+      'attachments': [
+        {
+          'type': 'userMedia',
+          'data': {
+            'type': 'ANIMATED',
+            'image': {
+              'url': 'https://example.com/still.jpg',
+              'webpUrl': 'https://example.com/still.webp',
+              'width': 460,
+              'height': 816,
+            },
+            'animated': {'url': 'https://example.com/animated_700wv_0.mp4'},
+            'video': {'url': 'https://example.com/animated_700wv_0.mp4'},
+          },
+        },
+      ],
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+
+    await pumpMedia(tester, comment);
+
+    expect(imageUrls(tester), ['https://example.com/still.webp']);
+  });
+
+  testWidgets('animated MP4 comment thumbnail shows a video play badge', (
+    tester,
+  ) async {
+    final comment = Comment.fromJson({
+      'commentId': 'c_mp4',
+      'text': '',
+      'attachments': [
+        {
+          'type': 'userMedia',
+          'data': {
+            'type': 'ANIMATED',
+            'image': {
+              'url': 'https://example.com/still.jpg',
+              'webpUrl': 'https://example.com/still.webp',
+            },
+            'animated': {'url': 'https://example.com/animated.mp4'},
+            'video': {'url': 'https://example.com/animated.mp4'},
+          },
+        },
+      ],
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: CommentMediaThumbnail(comment: comment)),
+      ),
+    );
+
+    expect(find.text('GIF'), findsNothing);
+    expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+    expect(imageUrls(tester), ['https://example.com/still.webp']);
+  });
 }

@@ -205,6 +205,77 @@ void main() {
     expect(comment.mediaAspectRatio, closeTo(640 / 360, 0.0001));
   });
 
+  test('treats an animated comment delivered as MP4 as a video', () {
+    final comment = Comment.fromJson({
+      'commentId': 'c_animated_mp4',
+      'type': 'userMedia',
+      'text': '',
+      'attachments': [
+        {
+          'type': 'userMedia',
+          'data': {
+            'type': 'ANIMATED',
+            'image': {
+              'width': 460,
+              'height': 816,
+              'url': 'https://example.com/still.jpg',
+              'webpUrl': 'https://example.com/still.webp',
+            },
+            'animated': {
+              'width': 460,
+              'height': 816,
+              'url': 'https://example.com/animated_700wv_0.mp4',
+            },
+            'video': {
+              'width': 460,
+              'height': 816,
+              'url': 'https://example.com/animated_700wv_0.mp4',
+            },
+          },
+        },
+      ],
+      'user': {'accountId': '42', 'displayName': 'someone'},
+    });
+
+    expect(comment.hasMedia, isTrue);
+    expect(comment.hasVideo, isTrue);
+    expect(comment.mediaUrl, 'https://example.com/still.webp');
+    expect(comment.mediaAnimatedUrl, isEmpty);
+    expect(comment.mediaVideoUrl, 'https://example.com/animated_700wv_0.mp4');
+    expect(comment.mediaAspectRatio, closeTo(460 / 816, 0.0001));
+    expect(
+      comment.downloadableMediaUrl,
+      'https://example.com/animated_700wv_0.mp4',
+    );
+    expect(comment.downloadableMediaIsVideo, isTrue);
+  });
+
+  test(
+    'takes an animated MP4 from the animated block when video is absent',
+    () {
+      final comment = Comment.fromJson({
+        'commentId': 'c_animated_mp4_only',
+        'text': '',
+        'attachments': [
+          {
+            'type': 'userMedia',
+            'data': {
+              'type': 'ANIMATED',
+              'image': {'url': 'https://example.com/still.jpg'},
+              'animated': {'url': 'https://example.com/clip.mp4'},
+            },
+          },
+        ],
+        'user': {'accountId': '42', 'displayName': 'someone'},
+      });
+
+      expect(comment.mediaUrl, 'https://example.com/still.jpg');
+      expect(comment.mediaAnimatedUrl, isEmpty);
+      expect(comment.mediaVideoUrl, 'https://example.com/clip.mp4');
+      expect(comment.hasVideo, isTrue);
+    },
+  );
+
   test('downloads the original GIF of an animated comment', () {
     final comment = Comment.fromJson({
       'commentId': 'c_gif',

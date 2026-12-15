@@ -315,14 +315,21 @@ class Comment {
 
     final preview = _imageUrl(image);
     final large = _imageUrl(imageXLarge);
+    // 9GAG also delivers GIF-style comment media as an `animated` MP4 (with
+    // the same file also repeated under `video`). That is a video, not an
+    // animated image, so it must never be handed to the image loader.
     final animatedUrl = _imageUrl(animated);
     final gifUrl = _gifUrl(animated);
-    final videoUrl = _videoUrl(video);
+    final videoUrl = _firstNonEmpty([
+      _videoUrl(video),
+      _animatedVideoUrl(animated),
+    ]);
     final videoPoster = _posterUrl(video);
     final ratio =
         _imageRatio(image) ??
         _imageRatio(imageXLarge) ??
         _imageRatio(video) ??
+        _imageRatio(animated) ??
         fallbackRatio ??
         0;
 
@@ -347,7 +354,8 @@ class Comment {
     final webp = image['webpUrl'];
     if (webp is String && webp.isNotEmpty) return webp;
     final url = image['url'];
-    return url is String ? url : '';
+    if (url is! String || url.isEmpty || _looksLikeVideoUrl(url)) return '';
+    return url;
   }
 
   /// The animated media's original GIF, ignoring webp and video variants.
@@ -371,6 +379,38 @@ class Comment {
     if (video == null) return '';
     final url = video['url'];
     return url is String ? url : '';
+  }
+
+  /// Older GIF-style comments carry the MP4 under `animated` without a
+  /// separate `video` block. Only accept URLs that are clearly video files so
+  /// an animated image is never treated as a video.
+  static String _animatedVideoUrl(Map? animated) {
+    if (animated == null) return '';
+    final url = animated['url'];
+    if (url is! String || url.isEmpty || !_looksLikeVideoUrl(url)) return '';
+    return url;
+  }
+
+  static bool _looksLikeVideoUrl(String url) {
+    final path = Uri.tryParse(url)?.path.toLowerCase() ?? url.toLowerCase();
+    return _videoExtensions.any(path.endsWith);
+  }
+
+  static const _videoExtensions = [
+    '.mp4',
+    '.m4v',
+    '.mov',
+    '.webm',
+    '.3gp',
+    '.m3u8',
+    '.mpd',
+  ];
+
+  static String _firstNonEmpty(List<String> values) {
+    for (final value in values) {
+      if (value.isNotEmpty) return value;
+    }
+    return '';
   }
 
   static double? _imageRatio(Map? image) {
