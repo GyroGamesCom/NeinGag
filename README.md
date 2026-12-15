@@ -5,6 +5,8 @@
 # NeinGag
 
 [![Builds](https://github.com/GyroGamesCom/NeinGag/actions/workflows/builds.yml/badge.svg)](https://github.com/GyroGamesCom/NeinGag/actions/workflows/builds.yml)
+[![Pages](https://github.com/GyroGamesCom/NeinGag/actions/workflows/pages.yml/badge.svg)](https://gyrogamescom.github.io/NeinGag/)
+[![Website](https://img.shields.io/badge/website-gyrogamescom.github.io%2FNeinGag-E5312B)](https://gyrogamescom.github.io/NeinGag/)
 [![Latest release](https://img.shields.io/github/v/release/GyroGamesCom/NeinGag)](https://github.com/GyroGamesCom/NeinGag/releases)
 [![License: MIT](https://img.shields.io/github/license/GyroGamesCom/NeinGag)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platform-Android%20%7C%20iOS-3DDC84)](builds/README.md)
@@ -131,6 +133,7 @@ app/           the Flutter client — see app/README.md for features, API notes 
 builds/        downloadable Android APKs and the unsigned iOS IPA
 design/        app icon sources
 screenshots/   README screenshots
+website/       static project site deployed to GitHub Pages
 CHANGELOG.md   release history
 ```
 

@@ -4,6 +4,15 @@ All notable changes to NeinGag are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Project website in `website/`, deployed to GitHub Pages at
+  <https://gyrogamescom.github.io/NeinGag/> by the `Pages` workflow. It presents
+  features, screenshots, a comparison with the official app, download links for
+  the latest release, installation steps and FAQ.
+
 ## [1.3.0] - 2026-12-15
 
 ### Added
