@@ -311,7 +311,7 @@ class _RootShellState extends State<RootShell>
         if (mounted) _showNav();
       });
     }
-    return Scaffold(
+    final scaffold = Scaffold(
       onDrawerChanged: (isOpened) {
         if (isOpened) {
           FeedVideoPlayback.pauseAll();
@@ -416,6 +416,38 @@ class _RootShellState extends State<RootShell>
             ),
           ],
         ),
+      ),
+    );
+
+    // When another screen is pushed on top (post viewer, search, settings...),
+    // let the feed sink slightly and dim instead of remaining a flat backdrop.
+    // Only a translation is used, never a scale: Hero measures destination
+    // rectangles through this transform, and keeping the size unchanged avoids
+    // a size snap when a shared photo lands back on its card.
+    final secondary = ModalRoute.of(context)?.secondaryAnimation;
+    if (secondary == null) return scaffold;
+    return ColoredBox(
+      color: Colors.black,
+      child: AnimatedBuilder(
+        animation: secondary,
+        child: scaffold,
+        builder: (context, child) {
+          final t = Curves.easeOutCubic.transform(
+            secondary.value.clamp(0.0, 1.0),
+          );
+          if (t == 0) return child!;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Transform.translate(offset: Offset(0, 18 * t), child: child),
+              IgnorePointer(
+                child: ColoredBox(
+                  color: Colors.black.withValues(alpha: 0.32 * t),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

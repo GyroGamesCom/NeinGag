@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../models/models.dart';
 import '../../state/app_state.dart';
 import '../../state/user_comments_controller.dart';
+import '../page_routes.dart';
 import '../post_detail_page.dart';
 import '../widgets.dart';
 import 'comment_history_card.dart';
@@ -67,9 +68,12 @@ class _ProfileCommentsFeedState extends State<ProfileCommentsFeed>
   }
 
   void _openPost(Post post) {
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => PostDetailPage(post: post)));
+    Navigator.of(context).push(
+      PostDetailRoute<void>(
+        transition: PostDetailTransition.standard,
+        builder: (_) => PostDetailPage(post: post),
+      ),
+    );
   }
 
   @override

@@ -18,6 +18,7 @@ import '../state/app_state.dart';
 import 'comments/comment_actions_sheet.dart';
 import 'comments/comment_thread.dart';
 import 'comments/edit_comment_dialog.dart';
+import 'horizontal_swipe_detector.dart';
 import 'profile/profile_page.dart';
 import 'widgets.dart';
 
@@ -28,6 +29,7 @@ class CommentsPage extends StatefulWidget {
     this.embedded = false,
     this.focusCommentId,
     this.onInteract,
+    this.onThreadFocusChanged,
   });
 
   final Post post;
@@ -42,6 +44,11 @@ class CommentsPage extends StatefulWidget {
 
   /// Called when the user touches or scrolls the comment area.
   final VoidCallback? onInteract;
+
+  /// Called when a focused "Continue this thread" view opens or closes. The
+  /// host can use it to suspend its own right-swipe gesture while the nested
+  /// thread should handle the swipe instead.
+  final ValueChanged<bool>? onThreadFocusChanged;
 
   @override
   State<CommentsPage> createState() => _CommentsPageState();
@@ -82,6 +89,13 @@ class _CommentsPageState extends State<CommentsPage> {
 
   List<Comment> _comments = [];
   Map<String, int> _commentVotes = {};
+
+  /// Focused threads opened with "Continue this thread". Each entry renders a
+  /// deeper comment as a fresh root and remembers the scroll offset to restore
+  /// when going back to it.
+  final List<({String commentId, double scrollOffset})> _threadStack = [];
+  double _allCommentsOffset = 0;
+  bool? _reportedThreadFocus;
 
   /// Exact reply targets recorded for comments posted in this session. 9GAG's
   /// flat threads only keep an `@name`, which is ambiguous when that user has
@@ -144,7 +158,9 @@ class _CommentsPageState extends State<CommentsPage> {
             _applyVote(comment);
           }
           _next = page.next;
+          _pruneThreadStack();
         });
+        _notifyThreadFocusChanged();
       }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -317,6 +333,17 @@ class _CommentsPageState extends State<CommentsPage> {
         // reply is rendered and can be scrolled into view.
         replyTarget?.collapsed = false;
       });
+      if (posted != null && replyTarget != null) {
+        // A reply to a comment at the nesting cutoff would sit behind the
+        // "Continue this thread" link, so open that thread to show it.
+        final depth = _currentDepthInView(
+          replyTarget,
+          context.read<AppState>().settings.nestSubReplies,
+        );
+        if (depth != null && depth >= CommentThread.maxInlineDepth) {
+          _focusThread(replyTarget.id);
+        }
+      }
       if (parentId.isNotEmpty && follow) {
         _markThreadFollowing(parentId);
       }
@@ -536,7 +563,9 @@ class _CommentsPageState extends State<CommentsPage> {
           _applyVote(comment);
         }
         _next = page.next;
+        _pruneThreadStack();
       });
+      _notifyThreadFocusChanged();
       if (offset != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || !_scroll.hasClients) return;
@@ -573,39 +602,134 @@ class _CommentsPageState extends State<CommentsPage> {
     return node != null && node.totalReplies > 0;
   }
 
-  /// Finds [comment]'s row in its current rendered thread.
-  CommentTreeNode? _displayNode(Comment comment) {
-    Comment? root;
+  /// The top-level comment whose flat reply list contains [comment].
+  Comment? _topLevelThreadOf(Comment comment) {
     for (final top in _comments) {
-      if (identical(top, comment)) {
-        root = top;
-        break;
-      }
-      if (_findComment(top.replies, comment.id) != null) {
-        root = top;
-        break;
+      if (identical(top, comment) ||
+          _findComment(top.replies, comment.id) != null) {
+        return top;
       }
     }
+    return null;
+  }
+
+  /// Finds [id] in [root]'s rendered tree, together with its nesting depth.
+  ({CommentTreeNode node, int depth})? _findNodeInfo(
+    CommentTreeNode root,
+    String id, [
+    int depth = 0,
+  ]) {
+    if (root.comment.id == id) return (node: root, depth: depth);
+    for (final child in root.replies) {
+      final found = _findNodeInfo(child, id, depth + 1);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  /// Finds [comment]'s row in its current rendered thread.
+  CommentTreeNode? _displayNode(Comment comment) {
+    final root = _topLevelThreadOf(comment);
     if (root == null) return null;
     final tree = buildCommentTree(
       root,
       nestSubReplies: context.read<AppState>().settings.nestSubReplies,
       replyTargets: _replyTargets,
     );
-    CommentTreeNode? found;
-    void walk(CommentTreeNode node) {
-      if (found != null) return;
-      if (identical(node.comment, comment) || node.comment.id == comment.id) {
-        found = node;
-        return;
-      }
-      for (final child in node.replies) {
-        walk(child);
-      }
-    }
+    return _findNodeInfo(tree, comment.id)?.node;
+  }
 
-    walk(tree);
-    return found;
+  /// Depth at which [comment] is drawn in the currently focused view, or null
+  /// when it is not part of the loaded tree.
+  int? _currentDepthInView(Comment comment, bool nestSubReplies) {
+    final root = _topLevelThreadOf(comment);
+    if (root == null) return null;
+    final tree = buildCommentTree(
+      root,
+      nestSubReplies: nestSubReplies,
+      replyTargets: _replyTargets,
+    );
+    final info = _findNodeInfo(tree, comment.id);
+    if (info == null) return null;
+    if (_threadStack.isEmpty) return info.depth;
+    final focus = _findNodeInfo(tree, _threadStack.last.commentId);
+    if (focus == null) return info.depth;
+    return info.depth - focus.depth;
+  }
+
+  /// The row shown as the root of the focused thread, if any.
+  CommentTreeNode? _focusedNode(bool nestSubReplies) {
+    if (_threadStack.isEmpty) return null;
+    final comment = _findComment(_comments, _threadStack.last.commentId);
+    if (comment == null) return null;
+    final root = _topLevelThreadOf(comment);
+    if (root == null) return null;
+    final tree = buildCommentTree(
+      root,
+      nestSubReplies: nestSubReplies,
+      replyTargets: _replyTargets,
+    );
+    return _findNodeInfo(tree, comment.id)?.node;
+  }
+
+  double get _currentScrollOffset => _scroll.hasClients ? _scroll.offset : 0;
+
+  void _saveCurrentScroll() {
+    if (_threadStack.isNotEmpty) {
+      final last = _threadStack.last;
+      _threadStack[_threadStack.length - 1] = (
+        commentId: last.commentId,
+        scrollOffset: _currentScrollOffset,
+      );
+    } else {
+      _allCommentsOffset = _currentScrollOffset;
+    }
+  }
+
+  void _notifyThreadFocusChanged() {
+    final focused = _threadStack.isNotEmpty;
+    if (_reportedThreadFocus == focused) return;
+    _reportedThreadFocus = focused;
+    widget.onThreadFocusChanged?.call(focused);
+  }
+
+  void _focusThread(String commentId) {
+    _saveCurrentScroll();
+    setState(() {
+      _threadStack.add((commentId: commentId, scrollOffset: 0));
+    });
+    _restoreScroll(0);
+    _notifyThreadFocusChanged();
+  }
+
+  void _openFocusedThread(CommentTreeNode node) =>
+      _focusThread(node.comment.id);
+
+  void _exitFocusedThread() {
+    if (_threadStack.isEmpty) return;
+    setState(() => _threadStack.removeLast());
+    final offset = _threadStack.isNotEmpty
+        ? _threadStack.last.scrollOffset
+        : _allCommentsOffset;
+    _restoreScroll(offset);
+    _notifyThreadFocusChanged();
+  }
+
+  void _restoreScroll(double offset) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      _scroll.jumpTo(
+        offset.clamp(0.0, _scroll.position.maxScrollExtent).toDouble(),
+      );
+    });
+  }
+
+  /// Drops focused views whose comment no longer exists after a mutation.
+  void _pruneThreadStack() {
+    while (_threadStack.isNotEmpty &&
+        _findComment(_comments, _threadStack.last.commentId) == null) {
+      _threadStack.removeLast();
+    }
   }
 
   /// Reveals the comment a notification pointed at.
@@ -998,7 +1122,11 @@ class _CommentsPageState extends State<CommentsPage> {
     final app = context.read<AppState>();
     await app.blockUserAccount(accountId);
     if (!mounted) return;
-    setState(() => _removeCommentsByAccount(_comments, accountId));
+    setState(() {
+      _removeCommentsByAccount(_comments, accountId);
+      _pruneThreadStack();
+    });
+    _notifyThreadFocusChanged();
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('User blocked')));
   }
@@ -1093,7 +1221,9 @@ class _CommentsPageState extends State<CommentsPage> {
           _replaceCommentInTree(_comments, comment.id, posted);
         }
         _postedId = posted.id;
+        _pruneThreadStack();
       });
+      _notifyThreadFocusChanged();
       try {
         await app.db.setCommentVote(comment.id, 0);
       } catch (e) {
@@ -1132,7 +1262,9 @@ class _CommentsPageState extends State<CommentsPage> {
         } else {
           _removeCommentFromTree(_comments, comment.id);
         }
+        _pruneThreadStack();
       });
+      _notifyThreadFocusChanged();
       // The cached vote is irrelevant once the comment is gone.
       try {
         await app.db.setCommentVote(comment.id, 0);
@@ -1266,8 +1398,10 @@ class _CommentsPageState extends State<CommentsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final focused = _threadStack.isNotEmpty;
+    final Widget page;
     if (widget.embedded) {
-      return Listener(
+      page = Listener(
         behavior: HitTestBehavior.translucent,
         onPointerDown: (_) => widget.onInteract?.call(),
         child: Column(
@@ -1287,10 +1421,61 @@ class _CommentsPageState extends State<CommentsPage> {
           ],
         ),
       );
+    } else {
+      page = Scaffold(
+        appBar: AppBar(
+          leading: focused
+              ? IconButton(
+                  tooltip: 'Back to all comments',
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: _exitFocusedThread,
+                )
+              : null,
+          title: Text(
+            focused ? 'Thread' : 'Comments (${widget.post.commentsCount})',
+          ),
+        ),
+        body: _content(),
+      );
     }
-    return Scaffold(
-      appBar: AppBar(title: Text('Comments (${widget.post.commentsCount})')),
-      body: _content(),
+    return HorizontalSwipeDetector(
+      direction: SwipeDirection.right,
+      enabled: focused,
+      onSwipe: _exitFocusedThread,
+      child: PopScope(
+        canPop: !focused,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop && _threadStack.isNotEmpty) _exitFocusedThread();
+        },
+        child: page,
+      ),
+    );
+  }
+
+  Widget _focusedHeader() {
+    final theme = Theme.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border(
+          bottom: BorderSide(color: theme.colorScheme.outlineVariant),
+        ),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Back to all comments',
+            icon: const Icon(Icons.arrow_back, size: 20),
+            onPressed: _exitFocusedThread,
+          ),
+          Text(
+            'Thread',
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1512,63 +1697,91 @@ class _CommentsPageState extends State<CommentsPage> {
     final nestSubReplies = context.select<AppState, bool>(
       (app) => app.settings.nestSubReplies,
     );
-    for (final c in _comments) {
-      tiles.add(
-        CommentThread(
-          node: buildCommentTree(
-            c,
-            nestSubReplies: nestSubReplies,
-            replyTargets: _replyTargets,
+    final focused = _focusedNode(nestSubReplies);
+    if (focused != null) {
+      tiles.add(_threadTile(focused, hideOffensive: hideOffensive));
+    } else {
+      if (_threadStack.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _threadStack.isEmpty) return;
+          setState(_pruneThreadStack);
+          _notifyThreadFocusChanged();
+        });
+      }
+      for (final c in _comments) {
+        tiles.add(
+          _threadTile(
+            buildCommentTree(
+              c,
+              nestSubReplies: nestSubReplies,
+              replyTargets: _replyTargets,
+            ),
+            hideOffensive: hideOffensive,
           ),
-          depth: 0,
-          hideOffensive: hideOffensive,
-          highlightCommentId: _highlightCommentId,
-          highlightKey: _highlightKey,
-          onOpenUser: _openUser,
-          onToggleReplies: _toggleReplies,
-          onVote: _vote,
-          onReply: (comment) {
-            setState(() {
-              _replyTo = comment.id;
-              _replyToName = comment.user.handle;
-            });
-            _focus.requestFocus();
-          },
-          onLoadReplies: (node, more) => _loadReplies(node.thread, more: more),
-          onShowActions: _showCommentActions,
-          onRevealOffensive: (comment) =>
-              setState(() => comment.offensiveRevealed = true),
-        ),
-      );
-    }
-    if (_next != null) {
-      tiles.add(
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Center(
-            child: _loadingMore
-                ? const SizedBox(
-                    height: 20,
-                    width: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : TextButton(
-                    onPressed: _loadMoreComments,
-                    child: const Text('Load more comments'),
-                  ),
+        );
+      }
+      if (_next != null) {
+        tiles.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Center(
+              child: _loadingMore
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : TextButton(
+                      onPressed: _loadMoreComments,
+                      child: const Text('Load more comments'),
+                    ),
+            ),
           ),
-        ),
-      );
+        );
+      }
     }
     final list = ListView(
       controller: _scroll,
       padding: const EdgeInsets.symmetric(vertical: 8),
       children: tiles,
     );
+    if (focused != null && widget.embedded) {
+      return Column(
+        children: [
+          _focusedHeader(),
+          Expanded(child: list),
+        ],
+      );
+    }
     // Pull-to-refresh would fight the viewer's swipe-down gesture, so the
     // embedded thread leaves refreshing to reopening the post.
     if (widget.embedded) return list;
     return RefreshIndicator(onRefresh: _load, child: list);
+  }
+
+  Widget _threadTile(CommentTreeNode node, {required bool hideOffensive}) {
+    return CommentThread(
+      node: node,
+      depth: 0,
+      hideOffensive: hideOffensive,
+      highlightCommentId: _highlightCommentId,
+      highlightKey: _highlightKey,
+      onOpenUser: _openUser,
+      onToggleReplies: _toggleReplies,
+      onVote: _vote,
+      onReply: (comment) {
+        setState(() {
+          _replyTo = comment.id;
+          _replyToName = comment.user.handle;
+        });
+        _focus.requestFocus();
+      },
+      onLoadReplies: (node, more) => _loadReplies(node.thread, more: more),
+      onShowActions: _showCommentActions,
+      onRevealOffensive: (comment) =>
+          setState(() => comment.offensiveRevealed = true),
+      onContinueThread: _openFocusedThread,
+    );
   }
 
   void _openUser(AppUser user) {

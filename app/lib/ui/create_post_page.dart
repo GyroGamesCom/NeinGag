@@ -18,6 +18,7 @@ import 'create_post/quota_info.dart';
 import 'create_post/source_button.dart';
 import 'create_post/upload_overlay.dart';
 import 'login_page.dart';
+import 'page_routes.dart';
 import 'post_detail_page.dart';
 import 'widgets.dart';
 
@@ -340,9 +341,12 @@ class _CreatePostPageState extends State<CreatePostPage> {
   void _openPublishedPost() {
     final post = _published;
     if (post == null) return;
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => PostDetailPage(post: post)));
+    Navigator.of(context).push(
+      PostDetailRoute<void>(
+        transition: PostDetailTransition.standard,
+        builder: (_) => PostDetailPage(post: post),
+      ),
+    );
   }
 
   @override

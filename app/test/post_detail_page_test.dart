@@ -7,6 +7,7 @@ import 'package:neingag/models/api_models.dart';
 import 'package:neingag/models/models.dart';
 import 'package:neingag/state/app_state.dart';
 import 'package:neingag/ui/fullscreen_media_page.dart';
+import 'package:neingag/ui/page_routes.dart';
 import 'package:neingag/ui/post_detail_page.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,11 +15,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'fakes.dart';
 
 class _FakeApi extends Api {
-  _FakeApi(super.prefs);
+  _FakeApi(super.prefs, [this._comments = const []]);
+
+  final List<Comment> _comments;
 
   @override
   Future<CommentPage> comments(Post post, {String? cursor}) async =>
-      const CommentPage([], null);
+      CommentPage(_comments, null);
 }
 
 class _FakeAppState extends AppState {
@@ -116,6 +119,132 @@ void main() {
       closeTo(FullscreenMediaPage.zoomedPhotoScale, 0.01),
     );
   });
+
+  testWidgets('right swipe anywhere on comments returns to the feed', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final settings = SettingsStore();
+    await settings.load();
+    final comment = Comment.fromJson({
+      'commentId': 'c1',
+      'text': 'hello comment',
+      'level': 1,
+      'timestamp': 100,
+      'user': {'loginName': 'alice', 'accountId': 'a_alice'},
+    });
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(
+        value: _FakeAppState(settings, _FakeApi(prefs, [comment])),
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  PostDetailRoute<void>(
+                    transition: PostDetailTransition.comments,
+                    builder: (_) => PostDetailPage(
+                      post: photo('a'),
+                      initiallyComments: true,
+                    ),
+                  ),
+                ),
+                child: const Text('feed'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('feed'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('hello comment'), findsOneWidget);
+
+    // Start right on the left edge: the comments panel should still claim it
+    // as a swipe back rather than ignoring the edge.
+    final rect = tester.getRect(find.byType(PostDetailPage));
+    await tester.dragFrom(
+      Offset(rect.left + 4, rect.center.dy),
+      const Offset(160, 0),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.byType(PostDetailPage), findsNothing);
+    expect(find.text('feed'), findsOneWidget);
+  });
+
+  testWidgets(
+    'swipe up on the comments header expands comments to full screen',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settings = SettingsStore();
+      await settings.load();
+      final post = Post.fromJson({
+        'id': 'a',
+        'type': 'Photo',
+        'title': 'post a',
+        'commentsCount': 12,
+        'tags': [
+          {'key': 'funny'},
+          {'key': 'cats'},
+        ],
+        'images': {
+          'image700': {'url': 'https://example.com/a.jpg'},
+        },
+      });
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: _FakeAppState(settings, _FakeApi(prefs)),
+          child: MaterialApp(home: PostDetailPage(post: post)),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final header = find.text('Comments');
+      expect(header, findsOneWidget);
+      expect(find.text('12'), findsOneWidget);
+      expect(find.text('#funny #cats'), findsOneWidget);
+      final splitHeaderTop = tester.getTopLeft(header).dy;
+      expect(splitHeaderTop, greaterThan(150));
+
+      // Start on the Comments count/hashtag bar, not the media above it.
+      await tester.dragFrom(
+        tester.getCenter(find.text('12')),
+        const Offset(0, -140),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final commentsOnlyHeaderTop = tester.getTopLeft(header).dy;
+      expect(commentsOnlyHeaderTop, lessThan(80));
+      expect(commentsOnlyHeaderTop, lessThan(splitHeaderTop));
+
+      // Swiping down on the same bar brings the split view back.
+      await tester.dragFrom(
+        tester.getCenter(find.text('12')),
+        const Offset(0, 140),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(tester.getTopLeft(header).dy, greaterThan(150));
+    },
+  );
 
   testWidgets('fullscreen media title wraps instead of truncating', (
     tester,

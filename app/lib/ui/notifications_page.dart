@@ -8,6 +8,7 @@ import '../core/image_cache.dart';
 import '../models/models.dart';
 import '../models/relative_time.dart';
 import '../state/app_state.dart';
+import 'page_routes.dart';
 import 'post_detail_page.dart';
 import 'widgets.dart';
 
@@ -126,7 +127,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
     final post = item.post;
     if (post != null) {
       await Navigator.of(context).push(
-        MaterialPageRoute<void>(
+        PostDetailRoute<void>(
+          transition: item.commentId.isNotEmpty
+              ? PostDetailTransition.comments
+              : PostDetailTransition.standard,
           builder: (_) => PostDetailPage(
             post: post,
             initiallyComments: item.commentId.isNotEmpty,

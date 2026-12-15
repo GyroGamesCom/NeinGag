@@ -18,6 +18,7 @@ import 'multi_tap_detector.dart';
 import 'page_routes.dart';
 import 'post_card/actions_row.dart';
 import 'post_detail_page.dart';
+import 'post_media_hero.dart';
 import 'profile/profile_page.dart';
 import 'tag_feed_page.dart';
 import 'widgets.dart';
@@ -52,6 +53,10 @@ class PostCard extends StatefulWidget {
 
 class _PostCardState extends State<PostCard> {
   final _videoKey = GlobalKey<GagVideoPlayerState>();
+
+  /// Unique to this card instance so the same post appearing in another feed
+  /// tab can never collide with this card's shared-element flight.
+  final Object _mediaHeroTag = Object();
 
   // VisibilityDetector tracks instances globally by key, so keys must be
   // unique across every mounted feed card (the same post can exist in several
@@ -296,13 +301,21 @@ class _PostCardState extends State<PostCard> {
     final wasPlaying = player?.isPlaying ?? false;
     final position = player?.position ?? Duration.zero;
 
+    // Still photos use a shared-element flight from the card to the viewer.
+    // Videos keep the plain animated hand-off so the feed and viewer surfaces
+    // stay mounted on the same live controller for the whole transition.
+    final useMediaHero = post.hasImage && !post.hasVideo;
     await Navigator.of(context).push(
-      InstantPageRoute<void>(
+      PostDetailRoute<void>(
+        transition: useMediaHero
+            ? PostDetailTransition.media
+            : PostDetailTransition.standard,
         builder: (_) => PostDetailPage(
           post: post,
           siblings: widget.siblings,
           initiallyExpanded: true,
           initialVideoPosition: position,
+          heroTag: useMediaHero ? _mediaHeroTag : null,
         ),
       ),
     );
@@ -370,7 +383,8 @@ class _PostCardState extends State<PostCard> {
     // clipped away, so the usual swipes (down to split, up to media, left for
     // the next post) reveal and control it exactly like the post viewer.
     await Navigator.of(context).push(
-      InstantPageRoute<void>(
+      PostDetailRoute<void>(
+        transition: PostDetailTransition.comments,
         builder: (_) => PostDetailPage(
           post: post,
           siblings: widget.siblings,
@@ -663,11 +677,12 @@ class _PostCardState extends State<PostCard> {
       );
     }
 
-    return MultiTapDetector(
+    final imageViewer = MultiTapDetector(
       onTap: _openDetail,
       onDoubleTap: doubleTapEnabled ? _openFullscreen : null,
       child: _poster(image),
     );
+    return PostMediaHero(tag: _mediaHeroTag, post: post, child: imageViewer);
   }
 
   Widget _poster(String? image) {

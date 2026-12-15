@@ -20,6 +20,7 @@ class CommentTile extends StatelessWidget {
     required this.depth,
     required this.hideOffensive,
     this.highlightKey,
+    this.showReplyControls = true,
     required this.onOpenUser,
     required this.onToggleReplies,
     required this.onVote,
@@ -33,6 +34,10 @@ class CommentTile extends StatelessWidget {
   final int depth;
   final bool hideOffensive;
   final Key? highlightKey;
+
+  /// Whether the inline expand/collapse controls are shown. False at the
+  /// nesting cutoff, where a "Continue this thread" link replaces them.
+  final bool showReplyControls;
   final ValueChanged<AppUser> onOpenUser;
   final ValueChanged<CommentTreeNode> onToggleReplies;
   final void Function(Comment comment, int score) onVote;
@@ -96,7 +101,9 @@ class CommentTile extends StatelessWidget {
               // Tapping a comment with replies loads them (first time) or
               // expands/collapses the already loaded subcomments. Buttons and
               // links inside the comment keep their own tap behaviour.
-              onTap: node.totalReplies > 0 ? () => onToggleReplies(node) : null,
+              onTap: showReplyControls && node.totalReplies > 0
+                  ? () => onToggleReplies(node)
+                  : null,
               borderRadius: BorderRadius.circular(8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -130,7 +137,7 @@ class CommentTile extends StatelessWidget {
                           ' · deleted',
                           style: TextStyle(fontSize: 10),
                         ),
-                      if (node.totalReplies > 0) ...[
+                      if (showReplyControls && node.totalReplies > 0) ...[
                         const Spacer(),
                         Icon(
                           expanded ? Icons.expand_less : Icons.expand_more,
@@ -206,10 +213,11 @@ class CommentTile extends StatelessWidget {
                         onPressed: () => onReply(comment),
                         child: const Text(
                           'Reply',
+                          softWrap: false,
                           style: TextStyle(fontSize: 11),
                         ),
                       ),
-                      if (node.totalReplies > 0)
+                      if (showReplyControls && node.totalReplies > 0)
                         TextButton(
                           style: TextButton.styleFrom(
                             visualDensity: VisualDensity.compact,
@@ -233,6 +241,7 @@ class CommentTile extends StatelessWidget {
                                       : expanded
                                       ? 'Hide $replyWord'
                                       : 'Show ${node.totalReplies} $replyWord',
+                                  softWrap: false,
                                   style: TextStyle(
                                     fontSize: 11,
                                     color: comment.loadingReplies
@@ -271,6 +280,7 @@ class CommentTile extends StatelessWidget {
                         onPressed: () => onLoadReplies(node, true),
                         child: Text(
                           'View ${node.moreReplies} more replies',
+                          softWrap: false,
                           style: TextStyle(
                             fontSize: 12,
                             color: theme.colorScheme.primary,

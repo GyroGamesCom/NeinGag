@@ -14,6 +14,7 @@ import 'fullscreen_media_page.dart';
 import 'horizontal_swipe_detector.dart';
 import 'media_player.dart';
 import 'page_routes.dart';
+import 'post_media_hero.dart';
 import 'widgets.dart';
 
 /// The three ways to look at a post.
@@ -44,6 +45,7 @@ class PostDetailPage extends StatefulWidget {
     this.initiallyComments = false,
     this.focusCommentId,
     this.initialVideoPosition,
+    this.heroTag,
   });
 
   final Post post;
@@ -67,6 +69,11 @@ class PostDetailPage extends StatefulWidget {
   /// notifications so a tap lands on the exact comment being notified about.
   final String? focusCommentId;
 
+  /// Shared-element tag connecting this viewer's media to the feed card it was
+  /// opened from. Only used for still images; removed after swiping to another
+  /// post or when the media is hidden behind the comments-only stage.
+  final Object? heroTag;
+
   @override
   State<PostDetailPage> createState() => _PostDetailPageState();
 }
@@ -83,8 +90,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
   int _index = 0;
   double _mediaDragDistance = 0;
   double _commentsDragDistance = 0;
+  double _commentsHeaderDragDistance = 0;
   bool _commentsAtTop = true;
   bool _chromeVisible = true;
+
+  /// True while the comments panel is showing a focused "Continue this
+  /// thread" view, which claims the right-swipe gesture to go back one level.
+  bool _threadFocused = false;
 
   /// Set while the comments-only stage hides the video, so playback can resume
   /// where it left off once the media becomes visible again. Only videos that
@@ -171,6 +183,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
       setState(() {
         _index = finalIndex.clamp(0, _posts.length - 1);
         _videoKey = GlobalKey<GagVideoPlayerState>();
+        _threadFocused = false;
       });
       return;
     }
@@ -270,6 +283,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
       _resumeVideoAfterComments = false;
       _mediaDragDistance = 0;
       _commentsAtTop = true;
+      _threadFocused = false;
       _chromeVisible = true;
     });
   }
@@ -324,6 +338,27 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   void _onCommentsPointerCancel(PointerCancelEvent event) {
     _commentsDragDistance = 0;
+  }
+
+  void _onCommentsHeaderDragStart(DragStartDetails details) {
+    _commentsHeaderDragDistance = 0;
+  }
+
+  void _onCommentsHeaderDragUpdate(DragUpdateDetails details) {
+    _commentsHeaderDragDistance += details.delta.dy;
+  }
+
+  void _onCommentsHeaderDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    final dy = _commentsHeaderDragDistance;
+    _commentsHeaderDragDistance = 0;
+    // Swiping up on the comments bar expands comments to fill the screen,
+    // just like swiping up on the media above it.
+    if (velocity < -180 || dy < -60) _nextStage();
+  }
+
+  void _onCommentsHeaderDragCancel() {
+    _commentsHeaderDragDistance = 0;
   }
 
   @override
@@ -457,16 +492,16 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   Widget _media(SettingsStore settings, bool chromeVisible) {
     final showControls = post.hasVideo;
-    return HorizontalSwipeDetector(
+    // The custom route has no Cupertino edge-swipe gesture of its own, so the
+    // swipe detectors accept the full width including the left edge.
+    final viewer = HorizontalSwipeDetector(
       direction: SwipeDirection.right,
       ignoreBottomHeight: showControls ? 120 : 0,
-      ignoreLeftEdge: 24,
       onSwipe: _popToFeed,
       child: HorizontalSwipeDetector(
         direction: SwipeDirection.left,
         enabled: settings.swipeNextPost && _hasNextPost,
         ignoreBottomHeight: showControls ? 120 : 0,
-        ignoreLeftEdge: 24,
         onSwipe: _nextPost,
         child: GestureDetector(
           behavior: HitTestBehavior.translucent,
@@ -539,6 +574,15 @@ class _PostDetailPageState extends State<PostDetailPage> {
         ),
       ),
     );
+    final heroTag = widget.heroTag;
+    if (heroTag == null ||
+        _index != _startIndex ||
+        _stage == _ViewerStage.comments ||
+        !post.hasImage ||
+        post.hasVideo) {
+      return viewer;
+    }
+    return PostMediaHero(tag: heroTag, post: post, child: viewer);
   }
 
   Widget _mediaTopBar(bool visible) {
@@ -650,9 +694,18 @@ class _PostDetailPageState extends State<PostDetailPage> {
       ),
     );
 
+    final swipeableHeader = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragStart: _onCommentsHeaderDragStart,
+      onVerticalDragUpdate: _onCommentsHeaderDragUpdate,
+      onVerticalDragEnd: _onCommentsHeaderDragEnd,
+      onVerticalDragCancel: _onCommentsHeaderDragCancel,
+      child: header,
+    );
+
     return HorizontalSwipeDetector(
       direction: SwipeDirection.right,
-      ignoreLeftEdge: 24,
+      enabled: !_threadFocused,
       onSwipe: _popToFeed,
       child: ColoredBox(
         color: theme.colorScheme.surface,
@@ -665,9 +718,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
           child: Column(
             children: [
               if (commentsOnly)
-                SafeArea(bottom: false, child: header)
+                SafeArea(bottom: false, child: swipeableHeader)
               else
-                header,
+                swipeableHeader,
               Expanded(
                 child: NotificationListener<ScrollNotification>(
                   onNotification: _onCommentsScroll,
@@ -677,6 +730,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
                     embedded: true,
                     focusCommentId: widget.focusCommentId,
                     onInteract: _commentsInteracted,
+                    onThreadFocusChanged: (focused) {
+                      if (!mounted || focused == _threadFocused) return;
+                      setState(() => _threadFocused = focused);
+                    },
                   ),
                 ),
               ),

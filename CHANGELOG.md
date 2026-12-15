@@ -14,6 +14,8 @@ All notable changes to NeinGag are documented here. This project follows
 
 ### Fixed
 
+- Swiping up on the Comments bar with the comment count and hashtags now
+  expands the comments to fill the screen, just like swiping up on the media.
 - The bell badge no longer keeps showing a notification that was already
   deleted from the inbox. Opening notifications clears it immediately, and
   refreshes verify that an unread notification still exists before showing a
