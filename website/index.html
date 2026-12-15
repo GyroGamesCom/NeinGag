@@ -19,8 +19,8 @@
   <meta name="twitter:description" content="Minimal, ad-free 9GAG feed client for Android and iOS. Open source, MIT licensed, no trackers.">
   <meta name="twitter:image" content="https://gyrogamescom.github.io/NeinGag/assets/design/app-icon-512.png">
 
-  <link rel="icon" type="image/png" sizes="48x48" href="assets/design/app-icon-48.png">
-  <link rel="icon" type="image/png" sizes="192x192" href="assets/design/app-icon-192.png">
+  <link rel="icon" type="image/png" sizes="48x48" href="assets/design/favicon-48.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/design/favicon-192.png">
   <link rel="apple-touch-icon" href="assets/design/app-icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
@@ -158,70 +158,228 @@
           </p>
         </div>
 
-        <div class="feature-grid">
-          <article class="feature-card reveal">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>
-            </div>
-            <h3>Picks up where you left off</h3>
-            <p>Every feed remembers its scroll position and caches posts locally. Coming back after a restart lands you exactly where you stopped, with content already on screen.</p>
-          </article>
+        <div class="feature-explorer reveal">
+          <div class="feature-index" role="tablist" aria-label="NeinGag features">
+            <button class="feature-tab is-active" type="button" role="tab" id="feature-tab-1" aria-controls="feature-panel-1" aria-selected="true" tabindex="0">
+              <span class="feature-num">01</span>
+              <span class="feature-name">Picks up where you left off</span>
+              <span class="feature-arrow" aria-hidden="true">→</span>
+            </button>
+            <button class="feature-tab" type="button" role="tab" id="feature-tab-2" aria-controls="feature-panel-2" aria-selected="false" tabindex="-1">
+              <span class="feature-num">02</span>
+              <span class="feature-name">No surprise refreshes</span>
+              <span class="feature-arrow" aria-hidden="true">→</span>
+            </button>
+            <button class="feature-tab" type="button" role="tab" id="feature-tab-3" aria-controls="feature-panel-3" aria-selected="false" tabindex="-1">
+              <span class="feature-num">03</span>
+              <span class="feature-name">Seen once, gone everywhere</span>
+              <span class="feature-arrow" aria-hidden="true">→</span>
+            </button>
+            <button class="feature-tab" type="button" role="tab" id="feature-tab-4" aria-controls="feature-panel-4" aria-selected="false" tabindex="-1">
+              <span class="feature-num">04</span>
+              <span class="feature-name">Reposts caught by thumbnail</span>
+              <span class="feature-arrow" aria-hidden="true">→</span>
+            </button>
+            <button class="feature-tab" type="button" role="tab" id="feature-tab-5" aria-controls="feature-panel-5" aria-selected="false" tabindex="-1">
+              <span class="feature-num">05</span>
+              <span class="feature-name">Fast and battery-friendly</span>
+              <span class="feature-arrow" aria-hidden="true">→</span>
+            </button>
+            <button class="feature-tab" type="button" role="tab" id="feature-tab-6" aria-controls="feature-panel-6" aria-selected="false" tabindex="-1">
+              <span class="feature-num">06</span>
+              <span class="feature-name">Private by default</span>
+              <span class="feature-arrow" aria-hidden="true">→</span>
+            </button>
+            <button class="feature-tab" type="button" role="tab" id="feature-tab-7" aria-controls="feature-panel-7" aria-selected="false" tabindex="-1">
+              <span class="feature-num">07</span>
+              <span class="feature-name">Replies nest visibly</span>
+              <span class="feature-arrow" aria-hidden="true">→</span>
+            </button>
+            <button class="feature-tab" type="button" role="tab" id="feature-tab-8" aria-controls="feature-panel-8" aria-selected="false" tabindex="-1">
+              <span class="feature-num">08</span>
+              <span class="feature-name">Made to be tuned</span>
+              <span class="feature-arrow" aria-hidden="true">→</span>
+            </button>
+          </div>
 
-          <article class="feature-card reveal">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="M4 9h16M9 9v11"/></svg>
-            </div>
-            <h3>No surprise refreshes</h3>
-            <p>The feed never reloads under your finger and nothing refreshes on a timer. Pull-to-refresh is optional, and double-tapping the active tab asks first.</p>
-          </article>
+          <div class="feature-stage">
+            <article class="feature-panel is-active" id="feature-panel-1" role="tabpanel" aria-labelledby="feature-tab-1">
+              <div class="feature-copy">
+                <p class="feature-overline">Continuity</p>
+                <h3>Picks up where you left off</h3>
+                <p>Every feed remembers its scroll position and caches posts locally. Coming back after a restart lands you exactly where you stopped, with content already on screen.</p>
+                <p class="feature-note"><span aria-hidden="true">→</span> A cache older than 10 minutes refreshes quietly in the background.</p>
+              </div>
+              <div class="feature-visual mock-resume" aria-hidden="true">
+                <div class="mini-feed-card faded">
+                  <div class="mini-card-top"><span class="mini-avatar"></span><span class="mini-bar w45"></span></div>
+                  <span class="mini-bar w75"></span>
+                  <div class="mini-thumb"></div>
+                </div>
+                <div class="resume-line">
+                  <span class="resume-pin"></span>
+                  <span class="resume-label"><strong>You stopped here</strong><small>position restored instantly</small></span>
+                </div>
+                <div class="mini-feed-card">
+                  <div class="mini-card-top"><span class="mini-avatar red"></span><span class="mini-bar w45"></span></div>
+                  <div class="mini-card-title">Which room would you choose?</div>
+                  <div class="mini-split-media"><span></span><span></span></div>
+                  <div class="mini-card-actions"><i></i><i></i><i></i></div>
+                </div>
+              </div>
+            </article>
 
-          <article class="feature-card reveal">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/><path d="m4 4 16 16"/></svg>
-            </div>
-            <h3>Seen once, gone everywhere</h3>
-            <p>Posts you scroll past are stored in one local seen cache shared by Home, Top, Trending and Fresh. Refresh pages past what you have already seen.</p>
-          </article>
+            <article class="feature-panel" id="feature-panel-2" role="tabpanel" aria-labelledby="feature-tab-2" hidden>
+              <div class="feature-copy">
+                <p class="feature-overline">Calm by design</p>
+                <h3>No surprise refreshes</h3>
+                <p>The feed never reloads under your finger and nothing refreshes on a timer. Pull-to-refresh is optional, and double-tapping the active tab asks first.</p>
+                <p class="feature-note"><span aria-hidden="true">→</span> You keep your place unless you explicitly choose to refresh.</p>
+              </div>
+              <div class="feature-visual mock-refresh" aria-hidden="true">
+                <div class="refresh-ghost">
+                  <span class="mini-bar w30"></span>
+                  <div class="refresh-ghost-thumb"></div>
+                  <span class="mini-bar w85"></span>
+                  <span class="mini-bar w65"></span>
+                </div>
+                <div class="refresh-sheet">
+                  <span class="sheet-handle"></span>
+                  <strong>Do you want to refresh feed?</strong>
+                  <p>This clears your place and jumps back to the top.</p>
+                  <div class="sheet-buttons"><span class="sheet-btn">Keep my place</span><span class="sheet-btn primary">Refresh</span></div>
+                </div>
+              </div>
+            </article>
 
-          <article class="feature-card reveal">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m21 15-4.5-4.5L6 21"/></svg>
-            </div>
-            <h3>Reposts caught by thumbnail</h3>
-            <p>Thumbnails of seen posts are fingerprinted on-device, so reposts with a matching image are skipped even when another user posted them.</p>
-          </article>
+            <article class="feature-panel" id="feature-panel-3" role="tabpanel" aria-labelledby="feature-tab-3" hidden>
+              <div class="feature-copy">
+                <p class="feature-overline">Shared memory</p>
+                <h3>Seen once, gone everywhere</h3>
+                <p>Posts you scroll past are stored in one local seen cache shared by Home, Top, Trending and Fresh. Refresh pages past what you have already seen.</p>
+                <p class="feature-note"><span aria-hidden="true">→</span> Voted posts stay put while you read, then are skipped on refresh.</p>
+              </div>
+              <div class="feature-visual mock-seen" aria-hidden="true">
+                <div class="seen-feeds">
+                  <span>Home</span><span>Top</span><span>Trending</span><span>Fresh</span>
+                </div>
+                <div class="seen-wire"><i></i><i></i><i></i><i></i></div>
+                <div class="seen-core">
+                  <span class="seen-check">✓</span>
+                  <div><strong>Local seen cache</strong><small>one list, all four feeds</small></div>
+                </div>
+                <div class="seen-result"><s>Post #4821</s><span>skipped on refresh</span></div>
+              </div>
+            </article>
 
-          <article class="feature-card reveal">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
-            </div>
-            <h3>Fast and battery-friendly</h3>
-            <p>No polling, no background workers. Only one inline video plays at a time, off-screen players are disposed, and caches stay bounded.</p>
-          </article>
+            <article class="feature-panel" id="feature-panel-4" role="tabpanel" aria-labelledby="feature-tab-4" hidden>
+              <div class="feature-copy">
+                <p class="feature-overline">On-device fingerprints</p>
+                <h3>Reposts caught by thumbnail</h3>
+                <p>Thumbnails of seen posts are fingerprinted on-device, so reposts with a matching image are skipped even when another user posted them.</p>
+                <p class="feature-note"><span aria-hidden="true">→</span> Repost memory defaults to 90 days and can be tuned in Settings.</p>
+              </div>
+              <div class="feature-visual mock-repost" aria-hidden="true">
+                <div class="repost-card">
+                  <div class="repost-thumb"></div>
+                  <span class="repost-meta"><strong>@original_user</strong><small>seen 2h ago</small></span>
+                </div>
+                <div class="repost-match"><span></span><b>98% match</b><span></span></div>
+                <div class="repost-card is-blocked">
+                  <div class="repost-thumb"></div>
+                  <span class="repost-meta"><strong>@repost_bot</strong><small>same thumbnail</small></span>
+                  <span class="repost-stamp">Hidden as repost</span>
+                </div>
+              </div>
+            </article>
 
-          <article class="feature-card reveal">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
-            </div>
-            <h3>Private by default</h3>
-            <p>Seen history, repost fingerprints, scroll positions, settings and saved posts stay on your device. Browsing works as a guest, with no telemetry or consent popups.</p>
-          </article>
+            <article class="feature-panel" id="feature-panel-5" role="tabpanel" aria-labelledby="feature-tab-5" hidden>
+              <div class="feature-copy">
+                <p class="feature-overline">Light on resources</p>
+                <h3>Fast and battery-friendly</h3>
+                <p>No polling, no background workers. Only one inline video plays at a time, off-screen players are disposed, and caches stay bounded.</p>
+                <p class="feature-note"><span aria-hidden="true">→</span> Battery use is essentially network plus playback.</p>
+              </div>
+              <div class="feature-visual mock-specs" aria-hidden="true">
+                <div class="spec-row"><strong>0</strong><span>polling timers or background workers</span></div>
+                <div class="spec-row"><strong>1</strong><span>inline video playing at a time</span></div>
+                <div class="spec-row"><strong>80 MB</strong><span>in-memory image cache cap</span></div>
+                <div class="spec-row"><strong>250</strong><span>images kept on disk</span></div>
+                <div class="spec-foot"><span class="spec-bar"><i></i></span><small>Network + playback only</small></div>
+              </div>
+            </article>
 
-          <article class="feature-card reveal">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z"/><path d="M8 9h8M8 13h5"/></svg>
-            </div>
-            <h3>Replies nest visibly</h3>
-            <p>Comment threads are drawn as a tree, so an answer stays indented under the reply it answers. Collapse threads, follow them, and attach photos, GIFs or videos.</p>
-          </article>
+            <article class="feature-panel" id="feature-panel-6" role="tabpanel" aria-labelledby="feature-tab-6" hidden>
+              <div class="feature-copy">
+                <p class="feature-overline">Local first</p>
+                <h3>Private by default</h3>
+                <p>Seen history, repost fingerprints, scroll positions, settings and saved posts stay on your device. Browsing works as a guest, with no telemetry or consent popups.</p>
+                <p class="feature-note"><span aria-hidden="true">→</span> No crash reporting, analytics or advertising ID access.</p>
+              </div>
+              <div class="feature-visual mock-privacy" aria-hidden="true">
+                <div class="privacy-boundary">
+                  <div class="privacy-head">
+                    <span class="privacy-lock">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+                    </span>
+                    <div><strong>Stays on this device</strong><small>never uploaded</small></div>
+                  </div>
+                  <ul class="privacy-list">
+                    <li>Seen history</li>
+                    <li>Repost fingerprints</li>
+                    <li>Scroll positions</li>
+                    <li>Settings &amp; local saves</li>
+                  </ul>
+                </div>
+                <div class="privacy-away"><span>→</span><small>Only 9GAG API requests leave</small></div>
+              </div>
+            </article>
 
-          <article class="feature-card reveal">
-            <div class="feature-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1 14h6M9 8h6M17 16h6"/></svg>
-            </div>
-            <h3>Made to be tuned</h3>
-            <p>Light, dark or automatic theme, autoplay and sound toggles, swipe-for-next-post, hide reposts, sub-reply nesting, rearrangeable action row and cache clearing.</p>
-          </article>
+            <article class="feature-panel" id="feature-panel-7" role="tabpanel" aria-labelledby="feature-tab-7" hidden>
+              <div class="feature-copy">
+                <p class="feature-overline">Comment trees</p>
+                <h3>Replies nest visibly</h3>
+                <p>Comment threads are drawn as a tree, so an answer stays indented under the reply it answers. Collapse threads, follow them, and attach photos, GIFs or videos.</p>
+                <p class="feature-note"><span aria-hidden="true">→</span> Replies opening with @name group under the comment they address.</p>
+              </div>
+              <div class="feature-visual mock-thread" aria-hidden="true">
+                <div class="tree-comment">
+                  <span class="tree-avatar one"></span>
+                  <div class="tree-bubble"><strong>mirka</strong><p>Okay, that's actually a good point.</p></div>
+                </div>
+                <div class="tree-branch">
+                  <div class="tree-comment">
+                    <span class="tree-avatar two"></span>
+                    <div class="tree-bubble"><strong>@tomas</strong><p>Exactly — the tree keeps it readable.</p></div>
+                  </div>
+                  <div class="tree-branch nested">
+                    <div class="tree-comment">
+                      <span class="tree-avatar three"></span>
+                      <div class="tree-bubble"><strong>@mirka</strong><p>And it never collapses into one flat wall.</p></div>
+                    </div>
+                  </div>
+                </div>
+                <span class="tree-more">View 3 more replies</span>
+              </div>
+            </article>
+
+            <article class="feature-panel" id="feature-panel-8" role="tabpanel" aria-labelledby="feature-tab-8" hidden>
+              <div class="feature-copy">
+                <p class="feature-overline">Your preferences</p>
+                <h3>Made to be tuned</h3>
+                <p>Light, dark or automatic theme, autoplay and sound toggles, swipe-for-next-post, hide reposts, sub-reply nesting, rearrangeable action row and cache clearing.</p>
+                <p class="feature-note"><span aria-hidden="true">→</span> Everything is in Settings, and your choices stay local.</p>
+              </div>
+              <div class="feature-visual mock-settings" aria-hidden="true">
+                <div class="mock-setting"><span>Theme</span><span class="mock-segment"><i>Light</i><i class="on">Auto</i><i>Dark</i></span></div>
+                <div class="mock-setting"><span>Autoplay video</span><span class="mock-switch"><i></i></span></div>
+                <div class="mock-setting"><span>Keep playing in comments</span><span class="mock-switch on"><i></i></span></div>
+                <div class="mock-setting"><span>Swipe for next post</span><span class="mock-switch on"><i></i></span></div>
+                <div class="mock-setting"><span>Nest sub-replies</span><span class="mock-switch on"><i></i></span></div>
+                <div class="mock-setting"><span>Show seen posts</span><span class="mock-switch"><i></i></span></div>
+              </div>
+            </article>
+          </div>
         </div>
       </div>
     </section>
@@ -508,7 +666,7 @@
     <div class="container footer-grid">
       <div class="footer-brand">
         <a class="brand" href="#top">
-          <img src="assets/design/app-icon-192.png" width="32" height="32" alt="">
+          <img src="assets/design/app-icon-192.png" width="32" height="32" alt="" class="brand-icon">
           <span>NeinGag</span>
         </a>
         <p>Minimal, ad-free 9GAG feed client for Android and iOS, rebuilt as a Flutter app.</p>

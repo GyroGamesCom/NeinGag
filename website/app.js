@@ -108,6 +108,48 @@
     });
   }
 
+  // Feature explorer tabs
+  var featureTabs = Array.prototype.slice.call(document.querySelectorAll('.feature-tab'));
+  var featurePanels = Array.prototype.slice.call(document.querySelectorAll('.feature-panel'));
+  if (featureTabs.length && featureTabs.length === featurePanels.length) {
+    var selectFeature = function (index, moveFocus) {
+      var next = (index + featureTabs.length) % featureTabs.length;
+      featureTabs.forEach(function (tab, i) {
+        var active = i === next;
+        tab.classList.toggle('is-active', active);
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+      });
+      featurePanels.forEach(function (panel, i) {
+        var active = i === next;
+        panel.classList.toggle('is-active', active);
+        if (active) panel.removeAttribute('hidden');
+        else panel.setAttribute('hidden', '');
+      });
+      var activeTab = featureTabs[next];
+      if (moveFocus) activeTab.focus();
+      if (activeTab.scrollIntoView) {
+        activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    };
+
+    featureTabs.forEach(function (tab, index) {
+      tab.addEventListener('click', function () {
+        selectFeature(index, false);
+      });
+      tab.addEventListener('keydown', function (event) {
+        var target = null;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowRight') target = index + 1;
+        else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') target = index - 1;
+        else if (event.key === 'Home') target = 0;
+        else if (event.key === 'End') target = featureTabs.length - 1;
+        if (target === null) return;
+        event.preventDefault();
+        selectFeature(target, true);
+      });
+    });
+  }
+
   // Lightbox gallery
   var shots = Array.prototype.slice.call(document.querySelectorAll('.shot'));
   var lightbox = document.getElementById('lightbox');
