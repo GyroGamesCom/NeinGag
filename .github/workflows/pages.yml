@@ -32,7 +32,7 @@ jobs:
 
       # Bust the 10-minute Pages CDN/browser cache whenever CSS or JS changes.
       - name: Stamp asset versions
-        run: sed -i "s/__ASSET_VERSION__/${GITHUB_SHA::7}/g" website/index.html
+        run: sed -i "s/__ASSET_VERSION__/${GITHUB_SHA::7}/g" website/index.html website/manifest.webmanifest
 
       - name: Upload site artifact
         uses: actions/upload-pages-artifact@v5

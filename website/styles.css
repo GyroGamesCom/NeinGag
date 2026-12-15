@@ -199,7 +199,7 @@ p {
 }
 
 .brand-icon {
-  border-radius: 10px;
+  border-radius: 22.37%;
   box-shadow: 0 2px 8px rgba(229, 49, 43, 0.25);
 }
 
@@ -1614,7 +1614,7 @@ html[data-theme="dark"] .icon-moon { display: none; }
   display: inline-block;
   margin-right: 6px;
   vertical-align: -5px;
-  border-radius: 6px;
+  border-radius: 22.37%;
 }
 
 .compare-table tbody tr:last-child th,
