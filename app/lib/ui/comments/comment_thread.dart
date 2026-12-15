@@ -79,15 +79,24 @@ class CommentThread extends StatelessWidget {
             children: [tile, _replies(railX)],
           ),
           Positioned(
-            left: railX,
+            // A wider transparent hit area around the thin rail makes it easy
+            // to tap the vertical line and collapse this comment's replies.
+            left: railX - (_railHitWidth - _railWidth) / 2,
             top: railTop,
             bottom: 6,
-            width: _railWidth,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                  borderRadius: BorderRadius.circular(_railWidth),
+            width: _railHitWidth,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => onToggleReplies(node),
+              child: Center(
+                child: SizedBox(
+                  width: _railWidth,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                      borderRadius: BorderRadius.circular(_railWidth),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -99,6 +108,7 @@ class CommentThread extends StatelessWidget {
   }
 
   static const _railWidth = 2.0;
+  static const _railHitWidth = 20.0;
 
   /// Draws the branch from the parent thread's vertical rail to this row's
   /// avatar. It lives in this row's coordinate space, so it follows the row
