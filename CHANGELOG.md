@@ -4,7 +4,7 @@ All notable changes to NeinGag are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.4.0] - 2026-12-16
 
 ### Added
 
@@ -23,6 +23,11 @@ All notable changes to NeinGag are documented here. This project follows
   structured data, `robots.txt` and `sitemap.xml`.
 - The Pages workflow builds a minified site (`website/dist/`) with `npm run
   build`, minifying HTML, CSS, JavaScript and the web manifest on every deploy.
+
+### Fixed
+
+- Animated comment media delivered as MP4 now plays as a video instead of
+  being loaded as an image, with a play badge on its thumbnail.
 
 ## [1.3.0] - 2026-12-15
 
@@ -216,6 +221,7 @@ First public release.
 - Push notifications are settings parity; the app does not register for
   remote push delivery.
 
+[1.4.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.4.0
 [1.3.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.3.0
 [1.2.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.2.0
 [1.1.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.1.0

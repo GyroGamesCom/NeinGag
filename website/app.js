@@ -271,6 +271,6 @@
       });
     })
     .catch(function () {
-      // Offline or rate-limited: the static v1.3.0 links remain usable.
+      // Offline or rate-limited: the static v1.4.0 links remain usable.
     });
 })();
