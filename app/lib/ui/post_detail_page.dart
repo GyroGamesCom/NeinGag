@@ -14,6 +14,7 @@ import 'fullscreen_media_page.dart';
 import 'horizontal_swipe_detector.dart';
 import 'media_player.dart';
 import 'page_routes.dart';
+import 'poll_view.dart';
 import 'post_media_hero.dart';
 import 'widgets.dart';
 
@@ -733,6 +734,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
                     post: post,
                     embedded: true,
                     focusCommentId: widget.focusCommentId,
+                    header: post.isPoll
+                        ? PollView(
+                            post: post,
+                            padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+                          )
+                        : null,
                     onInteract: _commentsInteracted,
                     onThreadFocusChanged: (focused) {
                       if (!mounted || focused == _threadFocused) return;

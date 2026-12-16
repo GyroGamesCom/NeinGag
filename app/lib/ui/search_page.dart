@@ -43,13 +43,15 @@ class _SearchPageState extends State<SearchPage> {
         for (final item in raw) {
           if (item is Map) {
             final post = Post.fromJson(item.cast<String, dynamic>());
-            if (!app.settings.isPostBlocked(
-              title: post.title,
-              tags: post.tags,
-              interests: post.interests,
-            )) {
-              posts.add(post);
+            if ((app.settings.hidePolls && post.isPoll) ||
+                app.settings.isPostBlocked(
+                  title: post.title,
+                  tags: post.tags,
+                  interests: post.interests,
+                )) {
+              continue;
             }
+            posts.add(post);
           }
         }
       }

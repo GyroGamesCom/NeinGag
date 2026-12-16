@@ -20,6 +20,7 @@ part 'api_auth.dart';
 part 'api_feeds.dart';
 part 'api_comments.dart';
 part 'api_posts.dart';
+part 'api_polls.dart';
 part 'api_users.dart';
 part 'api_push.dart';
 
@@ -567,7 +568,7 @@ abstract class ApiBase {
 /// 9GAG API client. Endpoint groups live in per-domain mixins
 /// (`ApiAuth`, `ApiFeeds`, …) in the sibling part files.
 class Api extends ApiBase
-    with ApiAuth, ApiFeeds, ApiComments, ApiPosts, ApiUsers, ApiPush {
+    with ApiAuth, ApiFeeds, ApiComments, ApiPosts, ApiPolls, ApiUsers, ApiPush {
   Api(super.prefs);
 
   // Dart does not inherit statics, so the hash helpers are re-exposed here to

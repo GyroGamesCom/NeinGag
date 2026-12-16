@@ -34,6 +34,7 @@ class SettingsStore extends ChangeNotifier {
   static const _kDimScreenMode = 'setting_dim_screen_mode';
   static const _kShowSeen = 'setting_show_seen';
   static const _kHideReposts = 'setting_hide_reposts';
+  static const _kHidePolls = 'setting_hide_polls';
   static const _kRepostRetention = 'setting_repost_retention_days';
   static const _kAutoplay = 'setting_autoplay_videos';
   static const _kVideoSound = 'setting_video_sound';
@@ -92,6 +93,9 @@ class SettingsStore extends ChangeNotifier {
   /// Hides posts whose thumbnail matches a post already scrolled past, even
   /// when another user reposted it.
   bool hideReposts = true;
+
+  /// Skips poll posts in feeds. On by default.
+  bool hidePolls = true;
 
   /// How long seen-thumbnail fingerprints are kept for repost detection.
   RepostRetention repostRetention = RepostRetention.days90;
@@ -267,6 +271,7 @@ class SettingsStore extends ChangeNotifier {
     }
     showSeen = prefs.getBool(_kShowSeen) ?? false;
     hideReposts = prefs.getBool(_kHideReposts) ?? true;
+    hidePolls = prefs.getBool(_kHidePolls) ?? true;
     final storedRetentionDays = prefs.getInt(_kRepostRetention);
     repostRetention = RepostRetention.values.firstWhere(
       (option) => option.days == storedRetentionDays,
@@ -432,6 +437,14 @@ class SettingsStore extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kHideReposts, value);
+  }
+
+  Future<void> setHidePolls(bool value) async {
+    if (hidePolls == value) return;
+    hidePolls = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kHidePolls, value);
   }
 
   Future<void> setRepostRetention(RepostRetention value) async {

@@ -8,6 +8,13 @@ All notable changes to NeinGag are documented here. This project follows
 
 ### Added
 
+- Poll support: poll posts are detected from their `polling` payload even
+  though 9GAG keeps `type` as `Photo`, render tappable options in the feed and
+  post viewer, vote through `POST /v2/poll/vote` with optimistic updates,
+  refresh active results through `GET /v2/poll/results`, and show percentages,
+  result bars, vote counts, remaining time or poll duration. Hide polls is on
+  by default in Settings → Feed and removes polls from feeds, search and
+  profile lists (re-enable it to see polls again).
 - Project website in `website/`, deployed to GitHub Pages at
   <https://gyrogamescom.github.io/NeinGag/> by the `Pages` workflow. It presents
   features, screenshots, a comparison with the official app, download links for

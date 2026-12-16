@@ -1,3 +1,4 @@
+import 'poll.dart';
 import 'relative_time.dart';
 import 'user.dart';
 
@@ -19,6 +20,9 @@ class Post {
   final String? videoUrl;
   final String? posterUrl;
   final String feedId;
+
+  /// Poll attached to this post, when the post is a poll.
+  PostPoll? poll;
 
   int upVotes;
   int downVotes;
@@ -45,7 +49,19 @@ class Post {
     required this.upVotes,
     required this.downVotes,
     required this.voteState,
+    this.poll,
   });
+
+  /// Whether this post carries a poll. 9GAG keeps the post `type` as `Photo`
+  /// for (image) polls, so the `polling` object is the reliable signal.
+  bool get isPoll => poll != null;
+
+  /// Updates the poll and mirrors it into [raw] so saving/caching the post
+  /// keeps the latest results and vote state.
+  void updatePoll(PostPoll value) {
+    poll = value;
+    raw['polling'] = value.toJson();
+  }
 
   String get link {
     if (url.startsWith('http')) return url;
@@ -132,9 +148,15 @@ class Post {
     if (voted == '1') voteState = 1;
     if (voted == '-1') voteState = -1;
 
+    final id = json['id']?.toString() ?? '';
+    final rawPoll = json['polling'] ?? json['poll'];
+    final poll = rawPoll is Map
+        ? PostPoll.fromJson(rawPoll.cast<String, dynamic>(), postId: id)
+        : null;
+
     return Post(
       raw: json,
-      id: json['id']?.toString() ?? '',
+      id: id,
       url: json['url']?.toString() ?? '',
       title: json['title']?.toString() ?? '',
       description: json['description']?.toString() ?? '',
@@ -153,6 +175,7 @@ class Post {
       upVotes: (json['upVoteCount'] as num?)?.toInt() ?? 0,
       downVotes: (json['downVoteCount'] as num?)?.toInt() ?? 0,
       voteState: voteState,
+      poll: poll,
     );
   }
 

@@ -30,9 +30,14 @@ class CommentsPage extends StatefulWidget {
     this.focusCommentId,
     this.onInteract,
     this.onThreadFocusChanged,
+    this.header,
   });
 
   final Post post;
+
+  /// Optional content shown at the top of the comment list, such as the poll
+  /// attached to the post.
+  final Widget? header;
 
   /// When true the comment thread is rendered without its own Scaffold/AppBar,
   /// so it can sit underneath a playing video or image.
@@ -1715,12 +1720,58 @@ class _CommentsPageState extends State<CommentsPage> {
   Key? get _highlightKey => _postedId != null ? _postedKey : _focusKey;
 
   Widget _body() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) return ErrorState(message: _error!, onRetry: _load);
+    if (_loading) {
+      final header = widget.header;
+      if (header == null) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      return ListView(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        children: [
+          header,
+          const SizedBox(
+            height: 180,
+            child: Center(child: CircularProgressIndicator()),
+          ),
+        ],
+      );
+    }
+    if (_error != null) {
+      final header = widget.header;
+      if (header == null) {
+        return ErrorState(message: _error!, onRetry: _load);
+      }
+      return ListView(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        children: [
+          header,
+          SizedBox(
+            height: 200,
+            child: ErrorState(message: _error!, onRetry: _load),
+          ),
+        ],
+      );
+    }
     if (_comments.isEmpty) {
-      return const EmptyState(
-        message: 'No comments yet. Be the first!',
-        icon: Icons.mode_comment_outlined,
+      final header = widget.header;
+      if (header == null) {
+        return const EmptyState(
+          message: 'No comments yet. Be the first!',
+          icon: Icons.mode_comment_outlined,
+        );
+      }
+      return ListView(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        children: [
+          header,
+          const SizedBox(
+            height: 180,
+            child: EmptyState(
+              message: 'No comments yet. Be the first!',
+              icon: Icons.mode_comment_outlined,
+            ),
+          ),
+        ],
       );
     }
 
@@ -1735,6 +1786,8 @@ class _CommentsPageState extends State<CommentsPage> {
     if (focused != null) {
       tiles.add(_threadTile(focused, hideOffensive: hideOffensive));
     } else {
+      final header = widget.header;
+      if (header != null) tiles.add(header);
       if (_threadStack.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || _threadStack.isEmpty) return;

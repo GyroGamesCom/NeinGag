@@ -474,6 +474,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setHidePolls(bool value) async {
+    await settings.setHidePolls(value);
+    notifyListeners();
+  }
+
   Future<void> setRepostRetention(RepostRetention value) async {
     if (settings.repostRetention == value) return;
     await settings.setRepostRetention(value);

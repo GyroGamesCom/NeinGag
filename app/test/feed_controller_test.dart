@@ -161,7 +161,32 @@ class _FakeApp extends AppState {
 
   @override
   bool get isLoggedIn => false;
+
+  void notifySettingsChanged() => notifyListeners();
 }
+
+Map<String, dynamic> _pollPostJson(int n) => {
+  ..._postJson(n),
+  'polling': {
+    'type': 'simple',
+    'options': [
+      {'type': 'text', 'display': '1'},
+      {'type': 'text', 'display': '2'},
+    ],
+    'metrics': {
+      'options': [
+        {'type': 'text', 'display': '1'},
+        {'type': 'text', 'display': '2'},
+      ],
+      'counts': [1, 2],
+      'total_votes': 3,
+      'user_voted_option': null,
+      'is_active': true,
+      'created_at': 100,
+      'ends_at': 3700,
+    },
+  },
+};
 
 Map<String, dynamic> _postJson(int n) => {
   'id': '$n',
@@ -177,6 +202,60 @@ Map<String, dynamic> _page(int from, int to, String after, {int end = 0}) => {
 };
 
 void main() {
+  test(
+    'hides polls by default and shows them when the setting is off',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final page = {
+        'posts': [_postJson(1), _pollPostJson(2), _postJson(3)],
+        'after': '3',
+        'didEndOfList': 1,
+      };
+      final app = _FakeApp(_FakeDb());
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) async => page,
+      );
+
+      await controller.init();
+      expect(controller.posts.map((p) => p.id), ['1', '3']);
+      expect(controller.didEnd, isTrue);
+
+      final enabledApp = _FakeApp(_FakeDb());
+      await enabledApp.settings.setHidePolls(false);
+      final enabled = FeedController(
+        app: enabledApp,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) async => page,
+      );
+      await enabled.init();
+      expect(enabled.posts.map((p) => p.id), ['1', '2', '3']);
+    },
+  );
+
+  test('removes polls from an open feed when hiding is turned on', () async {
+    SharedPreferences.setMockInitialValues({});
+    final page = {
+      'posts': [_postJson(1), _pollPostJson(2), _postJson(3)],
+      'after': '3',
+      'didEndOfList': 1,
+    };
+    final app = _FakeApp(_FakeDb());
+    await app.settings.setHidePolls(false);
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      fetcher: ({cursor, required count}) async => page,
+    );
+    await controller.init();
+    expect(controller.posts.map((p) => p.id), ['1', '2', '3']);
+
+    await app.settings.setHidePolls(true);
+    app.notifySettingsChanged();
+    expect(controller.posts.map((p) => p.id), ['1', '3']);
+  });
+
   test(
     'loadMore skips pages filtered as seen instead of ending the feed',
     () async {
@@ -268,9 +347,8 @@ void main() {
         key: 'test:feed',
         pageSize: 2,
         repostFilterTimeout: const Duration(milliseconds: 20),
-        fetcher: ({cursor, required count}) async => cursor == null
-            ? _page(1, 2, '2')
-            : _page(3, 4, '4', end: 1),
+        fetcher: ({cursor, required count}) async =>
+            cursor == null ? _page(1, 2, '2') : _page(3, 4, '4', end: 1),
       );
 
       await controller.init();

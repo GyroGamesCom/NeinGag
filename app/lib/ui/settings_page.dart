@@ -87,7 +87,11 @@ class _SettingsPageState extends State<SettingsPage> {
                   children: [
                     Expanded(child: Text(option.label)),
                     if (option == app.settings.repostRetention)
-                      Icon(Icons.check_rounded, size: 20, color: scheme.primary),
+                      Icon(
+                        Icons.check_rounded,
+                        size: 20,
+                        color: scheme.primary,
+                      ),
                   ],
                 ),
               ),
@@ -253,6 +257,14 @@ class _SettingsPageState extends State<SettingsPage> {
                     subtitle: "Skip memes you've already seen from other users",
                     value: s.hideReposts,
                     onChanged: app.setHideReposts,
+                  ),
+                  SettingsSwitch(
+                    icon: Icons.poll_outlined,
+                    color: _cFeed,
+                    title: 'Hide polls',
+                    subtitle: 'Skip poll posts in feeds',
+                    value: s.hidePolls,
+                    onChanged: app.setHidePolls,
                   ),
                   SettingsLink(
                     icon: Icons.hourglass_bottom_rounded,

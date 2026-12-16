@@ -31,6 +31,7 @@ class FeedController extends ChangeNotifier {
     _blockedInterests = Set.of(app.settings.blockedInterests);
     _blockedTags = Set.of(app.settings.blockedTags);
     _hideReposts = app.settings.hideReposts;
+    _hidePolls = app.settings.hidePolls;
     _repostRetention = app.settings.repostRetention;
     _repostVersion = app.repostVersion;
     app.addListener(_onAppChanged);
@@ -81,6 +82,7 @@ class FeedController extends ChangeNotifier {
   Set<String> _voted = {};
   int _postVoteVersion = 0;
   bool _hideReposts = true;
+  bool _hidePolls = true;
   RepostRetention _repostRetention = RepostRetention.days90;
   int _repostVersion = 0;
   int _repostSyncToken = 0;
@@ -147,6 +149,7 @@ class FeedController extends ChangeNotifier {
     _blockedInterests = Set.of(app.settings.blockedInterests);
     _blockedTags = Set.of(app.settings.blockedTags);
     _hideReposts = app.settings.hideReposts;
+    _hidePolls = app.settings.hidePolls;
     _repostRetention = app.settings.repostRetention;
     _repostVersion = app.repostVersion;
     await _loadFingerprints();
@@ -157,7 +160,10 @@ class FeedController extends ChangeNotifier {
         ..clear()
         ..addAll(
           cache.posts.where(
-            (p) => !_blocked.contains(p.creator?.accountId) && !_isBlocked(p),
+            (p) =>
+                !_blocked.contains(p.creator?.accountId) &&
+                !(_hidePolls && p.isPoll) &&
+                !_isBlocked(p),
           ),
         );
       cursor = cache.after;
@@ -188,7 +194,10 @@ class FeedController extends ChangeNotifier {
         app.settings.repostRetention != _repostRetention;
     final repostsChanged =
         repostSettingsChanged || app.repostVersion != _repostVersion;
-    if (!blocksChanged && !votesChanged && !repostsChanged) return;
+    final pollsChanged = app.settings.hidePolls != _hidePolls;
+    if (!blocksChanged && !votesChanged && !repostsChanged && !pollsChanged) {
+      return;
+    }
     if (votesChanged) {
       _postVoteVersion = app.postVoteVersion;
       unawaited(_reloadVotes());
@@ -206,6 +215,17 @@ class FeedController extends ChangeNotifier {
       _repostRetention = app.settings.repostRetention;
       _repostVersion = app.repostVersion;
       unawaited(_syncReposts());
+    }
+    if (pollsChanged) {
+      _hidePolls = app.settings.hidePolls;
+      if (_hidePolls) {
+        final before = posts.length;
+        posts.removeWhere((p) => p.isPoll);
+        if (posts.length != before) {
+          unawaited(app.db.saveFeed(key, posts, cursor, didEnd));
+          notifyListeners();
+        }
+      }
     }
   }
 
@@ -318,6 +338,7 @@ class FeedController extends ChangeNotifier {
   /// runs separately in [_filterReposts].
   bool _allowed(Post p) {
     if (_blocked.contains(p.creator?.accountId)) return false;
+    if (_hidePolls && p.isPoll) return false;
     if (_isBlocked(p)) return false;
     if (filterSeen &&
         !app.settings.showSeen &&
@@ -380,6 +401,7 @@ class FeedController extends ChangeNotifier {
       _blockedInterests = Set.of(app.settings.blockedInterests);
       _blockedTags = Set.of(app.settings.blockedTags);
       _hideReposts = app.settings.hideReposts;
+      _hidePolls = app.settings.hidePolls;
       _repostRetention = app.settings.repostRetention;
       _repostVersion = app.repostVersion;
       await _loadFingerprints();

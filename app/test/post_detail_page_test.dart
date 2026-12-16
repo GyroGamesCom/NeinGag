@@ -52,6 +52,62 @@ void main() {
     },
   });
 
+  testWidgets('a poll post shows its poll options in the viewer', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final settings = SettingsStore();
+    await settings.load();
+    final pollPost = Post.fromJson({
+      'id': 'poll',
+      'type': 'Photo',
+      'title': '',
+      'images': {
+        'image700': {'url': 'https://example.com/poll.jpg'},
+      },
+      'polling': {
+        'type': 'simple',
+        'options': [
+          {'type': 'text', 'display': '1'},
+          {'type': 'text', 'display': '2'},
+        ],
+        'duration': 172800,
+        'metrics': {
+          'options': [
+            {'type': 'text', 'display': '1'},
+            {'type': 'text', 'display': '2'},
+          ],
+          'counts': [3, 1],
+          'total_votes': 4,
+          'user_voted_option': null,
+          'is_active': false,
+          'duration': 172800,
+          'created_at': 100,
+          'ends_at': 200,
+        },
+      },
+    });
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(
+        value: _FakeAppState(settings, _FakeApi(prefs)),
+        child: MaterialApp(
+          home: PostDetailPage(post: pollPost, initiallyExpanded: false),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('75%'), findsOneWidget);
+    expect(find.text('25%'), findsOneWidget);
+    expect(find.text('4 votes'), findsOneWidget);
+    expect(find.text('Ended in 2d'), findsOneWidget);
+  });
+
   testWidgets('the post viewer swipes through several posts in a row', (
     tester,
   ) async {

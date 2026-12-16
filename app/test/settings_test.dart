@@ -143,6 +143,18 @@ void main() {
     expect(settings.repostRetention, RepostRetention.days90);
   });
 
+  test('poll hiding is on by default and persists', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsStore();
+    await settings.load();
+    expect(settings.hidePolls, isTrue);
+
+    await settings.setHidePolls(false);
+    final reloaded = SettingsStore();
+    await reloaded.load();
+    expect(reloaded.hidePolls, isFalse);
+  });
+
   test('repost hiding and retention persist', () async {
     SharedPreferences.setMockInitialValues({});
     final settings = SettingsStore();

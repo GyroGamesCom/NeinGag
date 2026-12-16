@@ -67,15 +67,23 @@ class _ProfileFeedState extends State<ProfileFeed>
 
   List<Post> _parse(Map<String, dynamic> data) {
     final raw = data['posts'];
+    final hidePolls = context.read<AppState>().settings.hidePolls;
     final posts = <Post>[];
     if (raw is List) {
       for (final item in raw) {
         if (item is Map) {
-          posts.add(Post.fromJson(item.cast<String, dynamic>()));
+          final post = Post.fromJson(item.cast<String, dynamic>());
+          if (hidePolls && post.isPoll) continue;
+          posts.add(post);
         }
       }
     }
     return posts;
+  }
+
+  int _rawCount(Map<String, dynamic> data) {
+    final raw = data['posts'];
+    return raw is List ? raw.length : 0;
   }
 
   bool _endOfList(Map<String, dynamic> data, int count) {
@@ -105,7 +113,7 @@ class _ProfileFeedState extends State<ProfileFeed>
           _posts
             ..clear()
             ..addAll(posts);
-          _didEnd = _endOfList(data, posts.length);
+          _didEnd = _endOfList(data, _rawCount(data));
         });
       }
     } catch (e) {
@@ -129,7 +137,7 @@ class _ProfileFeedState extends State<ProfileFeed>
       if (mounted) {
         setState(() {
           _posts.addAll(posts);
-          _didEnd = _endOfList(data, posts.length);
+          _didEnd = _endOfList(data, _rawCount(data));
         });
       }
     } catch (e) {

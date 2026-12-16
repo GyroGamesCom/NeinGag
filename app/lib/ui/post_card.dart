@@ -19,6 +19,7 @@ import 'page_routes.dart';
 import 'post_card/actions_row.dart';
 import 'post_detail_page.dart';
 import 'post_media_hero.dart';
+import 'poll_view.dart';
 import 'profile/profile_page.dart';
 import 'tag_feed_page.dart';
 import 'widgets.dart';
@@ -313,7 +314,7 @@ class _PostCardState extends State<PostCard> {
         builder: (_) => PostDetailPage(
           post: post,
           siblings: widget.siblings,
-          initiallyExpanded: true,
+          initiallyExpanded: !post.isPoll,
           initialVideoPosition: position,
           heroTag: useMediaHero ? _mediaHeroTag : null,
         ),
@@ -439,6 +440,7 @@ class _PostCardState extends State<PostCard> {
               ),
             ),
           _media(theme),
+          if (post.isPoll) PollView(post: post),
           if (post.tags.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
