@@ -266,6 +266,14 @@ class _SettingsPageState extends State<SettingsPage> {
                     value: s.hidePolls,
                     onChanged: app.setHidePolls,
                   ),
+                  SettingsSwitch(
+                    icon: Icons.image_outlined,
+                    color: _cFeed,
+                    title: 'Images & GIFs only',
+                    subtitle: 'Hide videos and keep playback silent',
+                    value: s.imagesOnlyFeed,
+                    onChanged: app.setImagesOnlyFeed,
+                  ),
                   SettingsLink(
                     icon: Icons.hourglass_bottom_rounded,
                     color: _cFeed,

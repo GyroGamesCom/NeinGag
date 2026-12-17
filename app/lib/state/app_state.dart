@@ -479,6 +479,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setImagesOnlyFeed(bool value) async {
+    await settings.setImagesOnlyFeed(value);
+    notifyListeners();
+  }
+
   Future<void> setRepostRetention(RepostRetention value) async {
     if (settings.repostRetention == value) return;
     await settings.setRepostRetention(value);

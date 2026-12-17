@@ -1076,4 +1076,69 @@ void main() {
       expect(db.fingerprints, isEmpty);
     });
   });
+
+  test(
+    'images-only mode filters videos and text without dropping cached posts',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final app = _FakeApp(_FakeDb());
+      final page = {
+        'posts': [
+          {
+            'id': 'photo',
+            'type': 'Photo',
+            'images': {
+              'image700': {'url': 'https://example.com/photo.jpg'},
+            },
+          },
+          {
+            'id': 'gif',
+            'type': 'Animated',
+            'images': {
+              'image700': {'url': 'https://example.com/gif.jpg'},
+              'image700sv': {'url': 'https://example.com/gif.mp4'},
+            },
+          },
+          {
+            'id': 'video',
+            'type': 'Video',
+            'images': {
+              'image700': {'url': 'https://example.com/video.jpg'},
+            },
+            'video': {'videoUrl': 'https://example.com/video.mp4'},
+          },
+          {'id': 'text', 'type': 'Text'},
+        ],
+        'after': 'text',
+        'didEndOfList': 1,
+      };
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        fetcher: ({cursor, required count}) async => page,
+      );
+
+      await controller.init();
+
+      expect(controller.visiblePosts(imagesOnly: false).map((p) => p.id), [
+        'photo',
+        'gif',
+        'video',
+        'text',
+      ]);
+      expect(controller.visiblePosts(imagesOnly: true).map((p) => p.id), [
+        'photo',
+        'gif',
+      ]);
+
+      await app.settings.setImagesOnlyFeed(true);
+      expect(controller.visiblePosts().map((p) => p.id), ['photo', 'gif']);
+      expect(controller.posts.map((p) => p.id), [
+        'photo',
+        'gif',
+        'video',
+        'text',
+      ]);
+    },
+  );
 }

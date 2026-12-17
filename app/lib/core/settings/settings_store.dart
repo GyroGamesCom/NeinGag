@@ -35,6 +35,7 @@ class SettingsStore extends ChangeNotifier {
   static const _kShowSeen = 'setting_show_seen';
   static const _kHideReposts = 'setting_hide_reposts';
   static const _kHidePolls = 'setting_hide_polls';
+  static const _kImagesOnlyFeed = 'setting_images_only_feed';
   static const _kRepostRetention = 'setting_repost_retention_days';
   static const _kAutoplay = 'setting_autoplay_videos';
   static const _kVideoSound = 'setting_video_sound';
@@ -97,6 +98,10 @@ class SettingsStore extends ChangeNotifier {
   /// Skips poll posts in feeds. On by default.
   bool hidePolls = true;
 
+  /// Feed display mode: when on, feeds show only still images and GIFs.
+  /// Videos, text and poll posts are hidden and GIF playback is muted.
+  bool imagesOnlyFeed = false;
+
   /// How long seen-thumbnail fingerprints are kept for repost detection.
   RepostRetention repostRetention = RepostRetention.days90;
 
@@ -105,6 +110,10 @@ class SettingsStore extends ChangeNotifier {
   /// Play audio from videos. Off by default so feed videos start silently
   /// until the user turns sound on from the top bar or settings.
   bool videoSound = false;
+
+  /// Whether video playback should currently be audible. Images & GIFs only
+  /// mode always stays silent, even if video sound was left enabled.
+  bool get playVideoSound => videoSound && !imagesOnlyFeed;
   bool keepVideoPlaying = true;
   bool doubleTapFullscreen = true;
   bool fullscreenOverlay = false;
@@ -272,6 +281,7 @@ class SettingsStore extends ChangeNotifier {
     showSeen = prefs.getBool(_kShowSeen) ?? false;
     hideReposts = prefs.getBool(_kHideReposts) ?? true;
     hidePolls = prefs.getBool(_kHidePolls) ?? true;
+    imagesOnlyFeed = prefs.getBool(_kImagesOnlyFeed) ?? false;
     final storedRetentionDays = prefs.getInt(_kRepostRetention);
     repostRetention = RepostRetention.values.firstWhere(
       (option) => option.days == storedRetentionDays,
@@ -445,6 +455,14 @@ class SettingsStore extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kHidePolls, value);
+  }
+
+  Future<void> setImagesOnlyFeed(bool value) async {
+    if (imagesOnlyFeed == value) return;
+    imagesOnlyFeed = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kImagesOnlyFeed, value);
   }
 
   Future<void> setRepostRetention(RepostRetention value) async {

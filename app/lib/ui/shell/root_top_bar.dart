@@ -20,6 +20,7 @@ class RootTopBar extends StatelessWidget {
     required this.onToggleDimScreen,
     required this.onToggleAutoplay,
     required this.onToggleVideoSound,
+    required this.onToggleImagesOnly,
     required this.onSearch,
     required this.onNotifications,
     required this.onProfile,
@@ -39,6 +40,7 @@ class RootTopBar extends StatelessWidget {
   final VoidCallback onToggleDimScreen;
   final VoidCallback onToggleAutoplay;
   final VoidCallback onToggleVideoSound;
+  final VoidCallback onToggleImagesOnly;
   final VoidCallback onSearch;
   final VoidCallback onNotifications;
   final VoidCallback onProfile;
@@ -107,15 +109,34 @@ class RootTopBar extends StatelessWidget {
                     ListenableBuilder(
                       listenable: app.settings,
                       builder: (context, _) {
-                        final soundOn = app.settings.videoSound;
+                        final imagesOnly = app.settings.imagesOnlyFeed;
+                        final soundOn = !imagesOnly && app.settings.videoSound;
                         return IconButton(
-                          tooltip: soundOn
+                          tooltip: imagesOnly
+                              ? 'Sound is off while showing images & GIFs only'
+                              : soundOn
                               ? 'Turn video sound off'
                               : 'Turn video sound on',
                           icon: Icon(
                             soundOn ? Icons.volume_up : Icons.volume_off,
                           ),
-                          onPressed: onToggleVideoSound,
+                          onPressed: imagesOnly ? null : onToggleVideoSound,
+                        );
+                      },
+                    ),
+                    ListenableBuilder(
+                      listenable: app.settings,
+                      builder: (context, _) {
+                        final imagesOnly = app.settings.imagesOnlyFeed;
+                        return IconButton(
+                          tooltip: imagesOnly
+                              ? 'Showing images & GIFs only — tap for everything'
+                              : 'Show only images & GIFs (no sound)',
+                          icon: Icon(
+                            imagesOnly ? Icons.image : Icons.image_outlined,
+                          ),
+                          color: imagesOnly ? scheme.primary : null,
+                          onPressed: onToggleImagesOnly,
                         );
                       },
                     ),

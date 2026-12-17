@@ -81,6 +81,35 @@ class Post {
   bool get hasVideo => videoUrl != null && videoUrl!.isNotEmpty;
   bool get hasImage => imageUrl != null && imageUrl!.isNotEmpty;
 
+  /// Whether this post is an animated GIF rather than a regular video.
+  /// 9GAG marks GIFs as `Animated` and delivers them as looping MP4 variants
+  /// under `images`; videos carry a separate `video` object.
+  bool get isGif {
+    final kind = type.toLowerCase();
+    if (kind == 'animated' || kind == 'gif') return true;
+    final images = raw['images'];
+    if (images is! Map) return false;
+    final hasAnimatedVariant =
+        images['image700sv'] != null || images['image460sv'] != null;
+    if (!hasAnimatedVariant) return false;
+    final video = raw['video'];
+    final hasSeparateVideo =
+        video is Map &&
+        [
+          video['videoUrl'],
+          video['hdUrl'],
+          video['url'],
+        ].any((url) => url is String && url.isNotEmpty);
+    return !hasSeparateVideo;
+  }
+
+  /// Whether this post is a regular video (as opposed to a silent GIF).
+  bool get isVideo => hasVideo && !isGif;
+
+  /// Whether the post belongs in the images-and-GIFs-only feed mode: a photo
+  /// or GIF that is not a poll and has no regular video/sound media.
+  bool get isImageOrGif => !isPoll && !isVideo && (hasImage || isGif);
+
   /// Width / height ratio from the video variant metadata, if available.
   double? get videoAspectRatio {
     final images = raw['images'];

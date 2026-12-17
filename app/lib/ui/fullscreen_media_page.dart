@@ -346,15 +346,18 @@ class _FullscreenMediaPageState extends State<FullscreenMediaPage>
     }
     if (post.hasVideo) {
       final isStart = _index == _startIndex;
+      final settings = context.watch<AppState>().settings;
       return GagVideoPlayer(
         key: _videoKey,
         url: post.videoUrl!,
         autoPlay: true,
-        soundEnabled: context.watch<AppState>().settings.videoSound,
-        onToggleSound: () {
-          final app = context.read<AppState>();
-          app.setVideoSound(!app.settings.videoSound);
-        },
+        soundEnabled: settings.playVideoSound,
+        onToggleSound: settings.imagesOnlyFeed
+            ? null
+            : () {
+                final app = context.read<AppState>();
+                app.setVideoSound(!app.settings.videoSound);
+              },
         fallbackImageUrl: post.imageUrl,
         initialPosition: isStart ? widget.initialVideoPosition : null,
         onPositionChanged: isStart ? widget.onPositionChanged : null,

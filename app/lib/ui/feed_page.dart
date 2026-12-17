@@ -101,8 +101,12 @@ class _FeedPageState extends State<FeedPage> {
     _autoLoadScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _autoLoadScheduled = false;
-      if (!mounted || !_scroll.hasClients) return;
+      if (!mounted) return;
       if (c.loading || c.loadingMore || c.didEnd || c.loadMoreError != null) {
+        return;
+      }
+      if (!_scroll.hasClients) {
+        c.loadMore();
         return;
       }
       final position = _scroll.position;
@@ -148,25 +152,40 @@ class _FeedPageState extends State<FeedPage> {
     final pullToRefresh = context.select<AppState, bool>(
       (app) => app.settings.pullToRefresh,
     );
+    final imagesOnly = context.select<AppState, bool>(
+      (app) => app.settings.imagesOnlyFeed,
+    );
     return AnimatedBuilder(
       animation: c,
       builder: (context, _) {
+        final posts = c.visiblePosts(imagesOnly: imagesOnly);
         final bottomClearance = FloatingTabBar.overlayHeight(context) + 16;
         final topClearance = widget.topClearance;
-        if (c.loading && (c.posts.isEmpty || c.refreshingFromTop)) {
+        if (c.loading && (posts.isEmpty || c.refreshingFromTop)) {
           return const Center(child: CircularProgressIndicator());
         }
-        if (c.error != null && c.posts.isEmpty) {
+        if (c.error != null && posts.isEmpty) {
           return ErrorState(message: c.error!, onRetry: c.refresh);
         }
-        if (c.posts.isEmpty) {
+        if (posts.isEmpty) {
+          if (!c.didEnd && c.loadMoreError == null) {
+            _scheduleAutoLoadMore();
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (c.loadMoreError != null) {
+            return ErrorState(message: c.loadMoreError!, onRetry: c.loadMore);
+          }
           final empty = ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            children: const [
-              SizedBox(height: 160),
+            children: [
+              const SizedBox(height: 160),
               EmptyState(
-                message: 'Nothing new here.\nRefresh or enable “Show seen posts” in Settings.',
-                icon: Icons.done_all,
+                message: imagesOnly
+                    ? 'No images or GIFs here.\nTurn off “Images & GIFs only” in the top bar to see everything.'
+                    : 'Nothing new here.\nRefresh or enable “Show seen posts” in Settings.',
+                icon: imagesOnly
+                    ? Icons.image_not_supported_outlined
+                    : Icons.done_all,
               ),
             ],
           );
@@ -184,16 +203,16 @@ class _FeedPageState extends State<FeedPage> {
         final list = ListView.builder(
           controller: _scroll,
           padding: EdgeInsets.only(top: topClearance, bottom: bottomClearance),
-          itemCount: c.posts.length + (c.didEnd ? 0 : 1),
+          itemCount: posts.length + (c.didEnd ? 0 : 1),
           itemBuilder: (context, index) {
-            if (index >= c.posts.length) {
+            if (index >= posts.length) {
               return _loadMoreFooter();
             }
-            final post = c.posts[index];
+            final post = posts[index];
             return PostCard(
               key: ValueKey(post.id),
               post: post,
-              siblings: c.posts,
+              siblings: posts,
               onVote: c.vote,
               onBlocked: () {
                 c.reloadBlocks();

@@ -4,6 +4,14 @@ All notable changes to NeinGag are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Top-bar images and GIFs only toggle: switch feeds between everything and
+  only still images/GIFs, hiding videos, text and poll posts and keeping
+  playback muted. The preference persists and is also in Settings → Feed.
+
 ## [1.4.0] - 2026-12-16
 
 ### Added

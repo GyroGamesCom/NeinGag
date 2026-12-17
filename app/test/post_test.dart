@@ -159,6 +159,44 @@ void main() {
     expect(post.poll, isNull);
   });
 
+  test('classifies photos and GIFs for images-only feed mode', () {
+    Post parse(Map<String, dynamic> extra) =>
+        Post.fromJson({'id': 'x', 'url': 'https://9gag.com/gag/x', ...extra});
+
+    final photo = parse({
+      'type': 'Photo',
+      'images': {
+        'image700': {'url': 'https://example.com/photo.jpg'},
+      },
+    });
+    final gif = parse({
+      'type': 'Animated',
+      'images': {
+        'image700': {'url': 'https://example.com/gif.jpg'},
+        'image700sv': {'url': 'https://example.com/gif.mp4'},
+      },
+    });
+    final video = parse({
+      'type': 'Video',
+      'images': {
+        'image700': {'url': 'https://example.com/video.jpg'},
+      },
+      'video': {'videoUrl': 'https://example.com/video.mp4'},
+    });
+    final text = parse({'type': 'Text'});
+
+    expect(photo.isImageOrGif, isTrue);
+    expect(photo.isGif, isFalse);
+    expect(photo.isVideo, isFalse);
+    expect(gif.isImageOrGif, isTrue);
+    expect(gif.isGif, isTrue);
+    expect(gif.isVideo, isFalse);
+    expect(video.isImageOrGif, isFalse);
+    expect(video.isGif, isFalse);
+    expect(video.isVideo, isTrue);
+    expect(text.isImageOrGif, isFalse);
+  });
+
   test('recognises posts written by the signed-in account', () {
     final post = Post.fromJson({
       'id': 'abc',

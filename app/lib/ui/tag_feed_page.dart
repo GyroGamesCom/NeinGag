@@ -242,9 +242,13 @@ class _TagFeedViewState extends State<TagFeedView> {
     _autoLoadScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _autoLoadScheduled = false;
-      if (!mounted || !_scroll.hasClients) return;
+      if (!mounted) return;
       final c = _controller;
       if (c.loading || c.loadingMore || c.didEnd || c.loadMoreError != null) {
+        return;
+      }
+      if (!_scroll.hasClients) {
+        c.loadMore();
         return;
       }
       final position = _scroll.position;
@@ -342,22 +346,38 @@ class _TagFeedViewState extends State<TagFeedView> {
     final pullToRefresh = context.select<AppState, bool>(
       (app) => app.settings.pullToRefresh,
     );
+    final imagesOnly = context.select<AppState, bool>(
+      (app) => app.settings.imagesOnlyFeed,
+    );
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
-        if (_controller.loading && _controller.posts.isEmpty) {
+        final posts = _controller.visiblePosts(imagesOnly: imagesOnly);
+        if (_controller.loading && posts.isEmpty) {
           return const Center(child: CircularProgressIndicator());
         }
-        if (_controller.error != null && _controller.posts.isEmpty) {
+        if (_controller.error != null && posts.isEmpty) {
           return ErrorState(
             message: _controller.error!,
             onRetry: _controller.refresh,
           );
         }
-        if (_controller.posts.isEmpty) {
+        if (posts.isEmpty) {
+          if (!_controller.didEnd && _controller.loadMoreError == null) {
+            _scheduleAutoLoadMore();
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (_controller.loadMoreError != null) {
+            return ErrorState(
+              message: _controller.loadMoreError!,
+              onRetry: _controller.loadMore,
+            );
+          }
           return EmptyState(
-            message: 'No posts for #${widget.tag}.',
-            icon: Icons.tag,
+            message: imagesOnly
+                ? 'No images or GIFs for #${widget.tag}.'
+                : 'No posts for #${widget.tag}.',
+            icon: imagesOnly ? Icons.image_not_supported_outlined : Icons.tag,
           );
         }
 
@@ -365,16 +385,16 @@ class _TagFeedViewState extends State<TagFeedView> {
         final list = ListView.builder(
           controller: _scroll,
           padding: EdgeInsets.only(bottom: widget.bottomPadding),
-          itemCount: _controller.posts.length + (_controller.didEnd ? 0 : 1),
+          itemCount: posts.length + (_controller.didEnd ? 0 : 1),
           itemBuilder: (context, index) {
-            if (index >= _controller.posts.length) {
+            if (index >= posts.length) {
               return _loadMoreFooter();
             }
-            final post = _controller.posts[index];
+            final post = posts[index];
             return PostCard(
               key: ValueKey(post.id),
               post: post,
-              siblings: _controller.posts,
+              siblings: posts,
               onVote: _controller.vote,
               onBlocked: _controller.reloadBlocks,
               onDeleted: () => _controller.removePost(post.id),

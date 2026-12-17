@@ -390,6 +390,28 @@ void main() {
     },
   );
 
+  test('images & GIFs only mode is off by default and stays silent', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsStore();
+    await settings.load();
+    expect(settings.imagesOnlyFeed, isFalse);
+
+    await settings.setVideoSound(true);
+    expect(settings.playVideoSound, isTrue);
+
+    await settings.setImagesOnlyFeed(true);
+    expect(settings.playVideoSound, isFalse);
+
+    final reloaded = SettingsStore();
+    await reloaded.load();
+    expect(reloaded.imagesOnlyFeed, isTrue);
+    expect(reloaded.videoSound, isTrue);
+    expect(reloaded.playVideoSound, isFalse);
+
+    await reloaded.setImagesOnlyFeed(false);
+    expect(reloaded.playVideoSound, isTrue);
+  });
+
   test('push notification server data and backup persist', () async {
     SharedPreferences.setMockInitialValues({});
     final settings = SettingsStore();

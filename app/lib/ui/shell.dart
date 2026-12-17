@@ -289,6 +289,25 @@ class _RootShellState extends State<RootShell>
     }
   }
 
+  Future<void> _toggleImagesOnly() async {
+    final app = context.read<AppState>();
+    final next = !app.settings.imagesOnlyFeed;
+    if (next) FeedVideoPlayback.pauseAll();
+    await app.setImagesOnlyFeed(next);
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              next ? 'Feed: images & GIFs only' : 'Feed: everything',
+            ),
+            duration: const Duration(seconds: 1),
+          ),
+        );
+    }
+  }
+
   Future<void> _toggleDimScreen() async {
     final app = context.read<AppState>();
     final darkThemeActive = Theme.of(context).brightness == Brightness.dark;
@@ -370,6 +389,7 @@ class _RootShellState extends State<RootShell>
                 onToggleDimScreen: _toggleDimScreen,
                 onToggleAutoplay: _toggleAutoplay,
                 onToggleVideoSound: _toggleVideoSound,
+                onToggleImagesOnly: _toggleImagesOnly,
                 onSearch: () => _open(const SearchPage()),
                 onNotifications: () => _open(const NotificationsPage()),
                 onProfile: () => _open(const ProfilePage()),

@@ -56,6 +56,19 @@ class FeedController extends ChangeNotifier {
   final Duration repostFilterTimeout;
 
   final List<Post> posts = [];
+
+  /// Posts shown in the feed for the current display mode. In images-and-GIFs
+  /// only mode the underlying list is kept intact so switching back to
+  /// everything is instant without refetching or losing cached posts.
+  List<Post> visiblePosts({bool? imagesOnly}) {
+    final onlyImages = imagesOnly ?? app.settings.imagesOnlyFeed;
+    if (!onlyImages) return posts;
+    return [
+      for (final post in posts)
+        if (post.isImageOrGif) post,
+    ];
+  }
+
   String? cursor;
   bool loading = false;
   bool loadingMore = false;
