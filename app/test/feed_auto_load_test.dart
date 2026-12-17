@@ -167,14 +167,17 @@ void main() {
               },
             },
             {
-              'id': 'video',
-              'type': 'Video',
-              'title': 'A video',
+              'id': 'animated-video',
+              'type': 'Animated',
+              'title': 'A sound video',
               'url': 'https://9gag.com/gag/video',
               'images': {
                 'image700': {'url': 'https://example.com/video.jpg'},
+                'image460sv': {
+                  'url': 'https://example.com/video.mp4',
+                  'hasAudio': 1,
+                },
               },
-              'video': {'videoUrl': 'https://example.com/video.mp4'},
             },
           ],
           'after': 'video',

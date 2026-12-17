@@ -9,10 +9,11 @@ All notable changes to NeinGag are documented here. This project follows
 ### Added
 
 - Top-bar images and GIFs only toggle: switch feeds between everything and
-  only still images/GIFs immediately, hiding videos, text and poll posts and
-  keeping playback muted. Posts shown in this mode are not recorded in the
-  seen history, so they stay available in the full feed. The preference
-  persists and is also in Settings → Feed.
+  only still images/GIFs immediately. 9GAG delivers silent GIFs and videos
+  alike as `Animated` MP4s, so audio-bearing clips (`hasAudio: 1`), regular
+  videos, text and poll posts are hidden; playback stays muted and shown posts
+  are not recorded in the seen history. The preference persists and is also in
+  Settings → Feed.
 
 ## [1.4.0] - 2026-12-16
 

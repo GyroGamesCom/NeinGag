@@ -1096,7 +1096,21 @@ void main() {
             'type': 'Animated',
             'images': {
               'image700': {'url': 'https://example.com/gif.jpg'},
-              'image700sv': {'url': 'https://example.com/gif.mp4'},
+              'image700sv': {
+                'url': 'https://example.com/gif.mp4',
+                'hasAudio': 0,
+              },
+            },
+          },
+          {
+            'id': 'animated-video',
+            'type': 'Animated',
+            'images': {
+              'image700': {'url': 'https://example.com/clip.jpg'},
+              'image460sv': {
+                'url': 'https://example.com/clip.mp4',
+                'hasAudio': 1,
+              },
             },
           },
           {
@@ -1123,6 +1137,7 @@ void main() {
       expect(controller.visiblePosts(imagesOnly: false).map((p) => p.id), [
         'photo',
         'gif',
+        'animated-video',
         'video',
         'text',
       ]);
@@ -1136,6 +1151,7 @@ void main() {
       expect(controller.posts.map((p) => p.id), [
         'photo',
         'gif',
+        'animated-video',
         'video',
         'text',
       ]);

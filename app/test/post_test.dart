@@ -173,7 +173,14 @@ void main() {
       'type': 'Animated',
       'images': {
         'image700': {'url': 'https://example.com/gif.jpg'},
-        'image700sv': {'url': 'https://example.com/gif.mp4'},
+        'image700sv': {'url': 'https://example.com/gif.mp4', 'hasAudio': 0},
+      },
+    });
+    final animatedVideo = parse({
+      'type': 'Animated',
+      'images': {
+        'image700': {'url': 'https://example.com/clip.jpg'},
+        'image460sv': {'url': 'https://example.com/clip.mp4', 'hasAudio': 1},
       },
     });
     final video = parse({
@@ -191,6 +198,9 @@ void main() {
     expect(gif.isImageOrGif, isTrue);
     expect(gif.isGif, isTrue);
     expect(gif.isVideo, isFalse);
+    expect(animatedVideo.isImageOrGif, isFalse);
+    expect(animatedVideo.isGif, isFalse);
+    expect(animatedVideo.isVideo, isTrue);
     expect(video.isImageOrGif, isFalse);
     expect(video.isGif, isFalse);
     expect(video.isVideo, isTrue);

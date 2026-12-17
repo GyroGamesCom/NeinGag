@@ -81,17 +81,15 @@ class Post {
   bool get hasVideo => videoUrl != null && videoUrl!.isNotEmpty;
   bool get hasImage => imageUrl != null && imageUrl!.isNotEmpty;
 
-  /// Whether this post is an animated GIF rather than a regular video.
-  /// 9GAG marks GIFs as `Animated` and delivers them as looping MP4 variants
-  /// under `images`; videos carry a separate `video` object.
+  /// Whether this post is a silent animated GIF rather than a video.
+  ///
+  /// 9GAG marks both GIFs and videos as `Animated` and delivers them as MP4
+  /// variants under `images`. The `hasAudio` flag on those variants separates
+  /// sound-bearing videos (1) from silent GIFs (0). A separate `video` object
+  /// or `type: Video` is always treated as a video.
   bool get isGif {
     final kind = type.toLowerCase();
-    if (kind == 'animated' || kind == 'gif') return true;
-    final images = raw['images'];
-    if (images is! Map) return false;
-    final hasAnimatedVariant =
-        images['image700sv'] != null || images['image460sv'] != null;
-    if (!hasAnimatedVariant) return false;
+    if (kind == 'video') return false;
     final video = raw['video'];
     final hasSeparateVideo =
         video is Map &&
@@ -100,14 +98,36 @@ class Post {
           video['hdUrl'],
           video['url'],
         ].any((url) => url is String && url.isNotEmpty);
-    return !hasSeparateVideo;
+    if (hasSeparateVideo) return false;
+    final images = raw['images'];
+    final hasAnimatedVariant =
+        images is Map &&
+        (images['image700sv'] != null || images['image460sv'] != null);
+    if (kind != 'animated' && kind != 'gif' && !hasAnimatedVariant) {
+      return false;
+    }
+    return !_animatedMediaHasAudio(images, video);
   }
 
-  /// Whether this post is a regular video (as opposed to a silent GIF).
+  static bool _flagEnabled(Object? value) =>
+      value == true || value == 1 || value == '1';
+
+  static bool _animatedMediaHasAudio(Object? images, Object? video) {
+    if (video is Map && _flagEnabled(video['hasAudio'])) return true;
+    if (images is! Map) return false;
+    for (final key in ['image700sv', 'image460sv']) {
+      final variant = images[key];
+      if (variant is Map && _flagEnabled(variant['hasAudio'])) return true;
+    }
+    return false;
+  }
+
+  /// Whether this post is a video (with or without sound), as opposed to a
+  /// still image or silent GIF.
   bool get isVideo => hasVideo && !isGif;
 
   /// Whether the post belongs in the images-and-GIFs-only feed mode: a photo
-  /// or GIF that is not a poll and has no regular video/sound media.
+  /// or silent GIF that is not a poll and has no video/audio media.
   bool get isImageOrGif => !isPoll && !isVideo && (hasImage || isGif);
 
   /// Width / height ratio from the video variant metadata, if available.
