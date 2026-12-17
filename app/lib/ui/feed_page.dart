@@ -218,6 +218,9 @@ class _FeedPageState extends State<FeedPage> {
                 c.reloadBlocks();
               },
               onDeleted: () => c.removePost(post.id),
+              // Browsing images/GIFs-only mode must not consume the posts
+              // from the seen history; they stay unseen for the full feed.
+              trackSeen: !imagesOnly,
             );
           },
         );

@@ -8,7 +8,9 @@ import 'package:neingag/models/models.dart';
 import 'package:neingag/state/app_state.dart';
 import 'package:neingag/state/feed_controller.dart';
 import 'package:neingag/ui/feed_page.dart';
+import 'package:neingag/ui/post_card.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
 
@@ -135,6 +137,72 @@ void main() {
 
       expect(controller.posts.map((p) => p.id), ['5', '6', '15', '16']);
       expect(controller.didEnd, isTrue);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+      controller.dispose();
+    },
+  );
+
+  testWidgets(
+    'images-only feed shows filtered posts without marking them as seen',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final db = _FakeDb();
+      final app = _FakeApp(db);
+      await app.settings.setImagesOnlyFeed(true);
+      final controller = FeedController(
+        app: app,
+        key: 'test:feed',
+        pageSize: 2,
+        fetcher: ({cursor, required count}) async => {
+          'posts': [
+            {
+              'id': 'photo',
+              'type': 'Photo',
+              'title': 'A photo',
+              'url': 'https://9gag.com/gag/photo',
+              'images': {
+                'image700': {'url': 'https://example.com/photo.jpg'},
+              },
+            },
+            {
+              'id': 'video',
+              'type': 'Video',
+              'title': 'A video',
+              'url': 'https://9gag.com/gag/video',
+              'images': {
+                'image700': {'url': 'https://example.com/video.jpg'},
+              },
+              'video': {'videoUrl': 'https://example.com/video.mp4'},
+            },
+          ],
+          'after': 'video',
+          'didEndOfList': 1,
+        },
+      );
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: app,
+          child: MaterialApp(
+            home: Scaffold(
+              body: FeedPage(controller: controller, title: 'Home'),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.byType(PostCard), findsOneWidget);
+      expect(tester.widget<PostCard>(find.byType(PostCard)).trackSeen, isFalse);
+      expect(db.seen, isEmpty);
+
+      await app.setImagesOnlyFeed(false);
+      await tester.pump();
+      expect(tester.widget<PostCard>(find.byType(PostCard)).trackSeen, isTrue);
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 1));
