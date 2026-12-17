@@ -209,7 +209,7 @@ class EmptyState extends StatelessWidget {
 
 /// Cover shown instead of NSFW media while the account's Safe browsing mode
 /// is on. The media is not revealed inline; turning the setting off (here or
-/// in Settings) restores the normal NSFW reveal gate.
+/// in Settings) shows NSFW media normally.
 class SensitivePostCover extends StatelessWidget {
   const SensitivePostCover({super.key, required this.onTurnOff, this.height});
 

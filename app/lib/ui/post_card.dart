@@ -65,7 +65,6 @@ class _PostCardState extends State<PostCard> {
   final Key _seenVisibilityKey = UniqueKey();
   final Key _videoVisibilityKey = UniqueKey();
   bool _saved = false;
-  bool _revealNsfw = false;
   bool _seenReported = false;
   bool _inlineVideoStarted = false;
   bool _inlineVideoVisible = false;
@@ -625,24 +624,6 @@ class _PostCardState extends State<PostCard> {
       return SizedBox(
         height: 200,
         child: SensitivePostCover(onTurnOff: _turnOffSafeBrowsing),
-      );
-    }
-    if (post.nsfw && !_revealNsfw) {
-      return InkWell(
-        onTap: () => setState(() => _revealNsfw = true),
-        child: Container(
-          height: 180,
-          width: double.infinity,
-          color: theme.colorScheme.surfaceContainerHighest,
-          child: const Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.visibility_off_outlined, size: 36),
-              SizedBox(height: 8),
-              Text('NSFW — tap to reveal'),
-            ],
-          ),
-        ),
       );
     }
     final image = post.imageUrl;
