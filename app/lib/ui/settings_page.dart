@@ -322,7 +322,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   SettingsSwitch(
                     icon: Icons.zoom_out_map_rounded,
                     color: _cMedia,
-                    title: 'Double-tap for fullscreen',
+                    title: 'Double-tap to zoom',
+                    subtitle: 'In the post viewer',
                     value: s.doubleTapFullscreen,
                     onChanged: app.setDoubleTapFullscreen,
                   ),
@@ -338,7 +339,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     icon: Icons.swipe_left_rounded,
                     color: _cMedia,
                     title: 'Swipe for next post',
-                    subtitle: 'Swipe left in fullscreen',
+                    subtitle: 'Swipe left in the post viewer',
                     value: s.swipeNextPost,
                     onChanged: app.setSwipeNextPost,
                   ),

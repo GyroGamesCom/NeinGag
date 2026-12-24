@@ -266,12 +266,14 @@ class _RootShellState extends State<RootShell>
     await app.setAutoplayVideos(next);
     if (!next) FeedVideoPlayback.pauseAll();
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(next ? 'Feed autoplay on' : 'Feed autoplay off'),
-          duration: const Duration(seconds: 1),
-        ),
-      );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(next ? 'Feed autoplay on' : 'Feed autoplay off'),
+            duration: const Duration(seconds: 1),
+          ),
+        );
     }
   }
 
@@ -280,12 +282,14 @@ class _RootShellState extends State<RootShell>
     final next = !app.settings.videoSound;
     await app.setVideoSound(next);
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(next ? 'Video sound on' : 'Video sound off'),
-          duration: const Duration(seconds: 1),
-        ),
-      );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(next ? 'Video sound on' : 'Video sound off'),
+            duration: const Duration(seconds: 1),
+          ),
+        );
     }
   }
 
