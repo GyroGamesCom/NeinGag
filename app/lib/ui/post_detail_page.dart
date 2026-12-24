@@ -1,39 +1,39 @@
+import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import '../core/image_cache.dart';
 import '../core/settings.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import 'comments_page.dart';
-import 'fullscreen_media_page.dart';
-import 'horizontal_swipe_detector.dart';
 import 'media_player.dart';
-import 'page_routes.dart';
 import 'poll_view.dart';
 import 'post_media_hero.dart';
+import 'viewer/axis_drag.dart';
+import 'viewer/interactive_pop_route.dart';
+import 'viewer/media_dismiss.dart';
+import 'viewer/media_posts.dart';
+import 'viewer/next_post_pager.dart';
+import 'viewer/stage_scroll.dart';
+import 'viewer/swipe_back_area.dart';
+import 'viewer/viewer_chrome.dart';
+import 'viewer/viewer_image.dart';
+import 'viewer/viewer_motion.dart';
+import 'viewer/viewer_stage.dart';
+import 'viewer/zoomable_media.dart';
 import 'widgets.dart';
 
-/// The three ways to look at a post.
-enum _ViewerStage {
-  /// Photo/video fills the screen, comments are hidden.
-  media,
-
-  /// Media on top, comments underneath.
-  split,
-
-  /// Comments fill the screen, media is hidden.
-  comments,
-}
-
-/// A media viewer with three vertical stages.
+/// A media viewer with three vertical stages, see [ViewerStage].
 ///
-/// Swipe up to move toward the comments (media -> split -> comments) and
-/// swipe down to move back toward the media (comments -> split -> media).
+/// Everything follows the finger: dragging vertically moves the edge between
+/// the media and the comments, dragging the full-screen media down throws it
+/// away, and dragging to the right anywhere slides the whole page off to the
+/// feed. The picture zooms where it is.
+///
 /// The video player is shared with the feed card it was opened from, so
 /// changing stages, opening the viewer or scrolling the comments never
 /// rebuilds, reloads or restarts playback.
@@ -79,25 +79,58 @@ class PostDetailPage extends StatefulWidget {
   State<PostDetailPage> createState() => _PostDetailPageState();
 }
 
-class _PostDetailPageState extends State<PostDetailPage> {
+class _PostDetailPageState extends State<PostDetailPage>
+    with TickerProviderStateMixin {
   GlobalKey<GagVideoPlayerState> _videoKey = GlobalKey<GagVideoPlayerState>();
-  late _ViewerStage _stage = widget.initiallyComments
-      ? _ViewerStage.comments
-      : widget.initiallyExpanded
-      ? _ViewerStage.media
-      : _ViewerStage.split;
   late final List<Post> _posts;
   late final int _startIndex;
   int _index = 0;
-  double _mediaDragDistance = 0;
-  double _commentsDragDistance = 0;
-  double _commentsHeaderDragDistance = 0;
-  bool _commentsAtTop = true;
-  bool _chromeVisible = true;
 
-  /// True while the comments panel is showing a focused "Continue this
-  /// thread" view, which claims the right-swipe gesture to go back one level.
-  bool _threadFocused = false;
+  /// The stage the viewer rests at, or is on its way to.
+  late ViewerStage _stage = widget.initiallyComments
+      ? ViewerStage.comments
+      : widget.initiallyExpanded
+      ? ViewerStage.media
+      : ViewerStage.split;
+
+  /// Where the viewer is right now on the [ViewerStage] scale.
+  late final AnimationController _stagePosition = AnimationController(
+    vsync: this,
+    upperBound: ViewerStage.comments.position,
+    value: _stage.position,
+  );
+  late final MediaDismissController _dismiss = MediaDismissController(
+    vsync: this,
+  );
+  late final Listenable _movement = Listenable.merge([
+    _stagePosition,
+    _dismiss,
+  ]);
+
+  /// Updated on every layout; these values only stand in until the first one.
+  StageGeometry _geometry = const StageGeometry(
+    bodyHeight: 800,
+    splitHeight: 352,
+  );
+
+  /// The stage a finger is dragging away from, null while nothing is held.
+  ViewerStage? _dragFrom;
+
+  /// Whether the drag that holds the stage started as a scroll of the comments
+  /// and pulled past their top.
+  bool _pulledByList = false;
+  late final StageScrollBehavior _commentsScrollBehavior = StageScrollBehavior(
+    StageScrollLink(
+      consume: _pullStageFromList,
+      isEngaged: () => _pulledByList,
+    ),
+  );
+
+  bool _zoomed = false;
+
+  /// Whether the title and back button are shown over full-screen media. The
+  /// other stages always show them.
+  bool _chromeShown = false;
 
   /// Set while the comments-only stage hides the video, so playback can resume
   /// where it left off once the media becomes visible again. Only videos that
@@ -107,13 +140,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
   Post get post =>
       _posts.isEmpty ? widget.post : _posts[_index.clamp(0, _posts.length - 1)];
 
-  /// The next post in this list that has something to show fullscreen.
-  int? get _nextIndex {
-    if (widget.siblings == null) return null;
-    return nextMediaPostIndex(_posts, _index);
-  }
-
-  bool get _hasNextPost => _nextIndex != null;
+  /// The next post in this list that has something to show.
+  int? get _nextIndex =>
+      widget.siblings == null ? null : nextMediaPostIndex(_posts, _index);
 
   @override
   void initState() {
@@ -133,68 +162,27 @@ class _PostDetailPageState extends State<PostDetailPage> {
       _index = index;
     }
     _startIndex = _index;
-    if (_stage == _ViewerStage.comments) {
+    _chromeShown = _chromeShownByDefault;
+    if (_stage == ViewerStage.comments) {
       // The viewer can open straight into the comments-only stage (the feed's
       // comment button). Pause the shared player once it is mounted, and
       // remember whether it was playing so revealing the media resumes it.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _stage == _ViewerStage.comments) {
+        if (mounted && _stage == ViewerStage.comments) {
           _pauseVideoForComments();
         }
       });
     }
   }
 
-  Future<void> _openFullscreen() async {
-    final videoState = _videoKey.currentState;
-    final wasPlaying = videoState?.isPlaying ?? false;
-    final sharedVideo = videoState?.controller;
-    var lastPosition = videoState?.position ?? Duration.zero;
-    videoState?.pause();
-    final mediaPosts = fullscreenMediaPosts(_posts);
-    final mediaIndex = mediaPosts.indexWhere((p) => p.id == post.id);
-    var finalIndex = _index;
-    await Navigator.of(context).push(
-      InstantPageRoute<void>(
-        builder: (_) => FullscreenMediaPage(
-          posts: mediaPosts,
-          initialIndex: mediaIndex < 0 ? 0 : mediaIndex,
-          // Tapping a picture that already fills the page zooms straight in
-          // instead of opening at the slightly enlarged resting scale.
-          initialScale: _stage == _ViewerStage.media
-              ? FullscreenMediaPage.zoomedPhotoScale
-              : null,
-          showOverlay: context.read<AppState>().settings.fullscreenOverlay,
-          initialVideoPosition: lastPosition,
-          onPositionChanged: post.hasVideo
-              ? (position) => lastPosition = position
-              : null,
-          onIndexChanged: (index) {
-            if (index < 0 || index >= mediaPosts.length) return;
-            final mapped = _posts.indexWhere(
-              (p) => p.id == mediaPosts[index].id,
-            );
-            if (mapped >= 0) finalIndex = mapped;
-          },
-        ),
-      ),
-    );
-    if (!mounted) return;
-    if (finalIndex != _index) {
-      setState(() {
-        _index = finalIndex.clamp(0, _posts.length - 1);
-        _videoKey = GlobalKey<GagVideoPlayerState>();
-        _threadFocused = false;
-      });
-      return;
-    }
-    // A shared controller stayed live the whole time, so only a player that
-    // was recreated needs to be moved back to the last known position.
-    if (post.hasVideo && sharedVideo == null && lastPosition > Duration.zero) {
-      await videoState?.seekTo(lastPosition);
-    }
-    if (wasPlaying) videoState?.play();
+  @override
+  void dispose() {
+    _stagePosition.dispose();
+    _dismiss.dispose();
+    super.dispose();
   }
+
+  // Playback.
 
   void _commentsInteracted() {
     if (context.read<AppState>().settings.keepVideoPlaying) return;
@@ -219,53 +207,187 @@ class _PostDetailPageState extends State<PostDetailPage> {
     if (shouldResume && post.hasVideo) _videoKey.currentState?.play();
   }
 
-  void _setStage(_ViewerStage stage) {
+  // Stages.
+
+  void _holdStage() {
+    _stagePosition.stop();
+    _dragFrom = _stage;
+  }
+
+  void _moveStage(double dy) {
+    _stagePosition.value = _geometry.dragged(_stagePosition.value, dy);
+  }
+
+  /// Lets go of the stage with a vertical [velocity] in logical px/s.
+  void _releaseStage(double velocity) {
+    final from = _dragFrom;
+    if (from == null) return;
+    _dragFrom = null;
+    final stage = settledStage(
+      from: from,
+      position: _stagePosition.value,
+      velocity: velocity,
+    );
+    if (stage != from) HapticFeedback.selectionClick();
+    _settleAt(stage, velocity: velocity);
+  }
+
+  void _settleAt(ViewerStage stage, {double velocity = 0}) {
+    final extent = math.max(1.0, _geometry.extentAt(_stagePosition.value));
+    _stagePosition.animateWith(
+      ViewerMotion.settle(
+        from: _stagePosition.value,
+        to: stage.position,
+        velocity: -velocity / extent,
+        unitsPerPixel: 1 / extent,
+        reduceMotion: ViewerMotion.reduceMotion(context),
+      ),
+    );
     if (stage == _stage) return;
-    final leavingComments = _stage == _ViewerStage.comments;
-    if (stage == _ViewerStage.comments) {
+    if (stage == ViewerStage.comments) {
       _pauseVideoForComments();
-    } else if (leavingComments) {
+    } else if (_stage == ViewerStage.comments) {
       _resumeVideoAfterCommentsIfNeeded();
     }
-    if (stage == _ViewerStage.media) {
+    if (stage == ViewerStage.media) {
       FocusManager.instance.primaryFocus?.unfocus();
     }
     setState(() {
       _stage = stage;
-      _chromeVisible = true;
+      _chromeShown = _chromeShownByDefault;
     });
   }
 
-  /// In the fullscreen stage a tap hides or reveals the top controls. In the
-  /// split stage the same tap keeps the old play/pause behaviour.
+  /// The comment list offers every drag here first. Pulling past its top moves
+  /// the stage, and going back up returns the stage before the list scrolls, so
+  /// the comments stay under the finger the whole time.
+  double _pullStageFromList(ScrollMetrics metrics, double offset) {
+    if (offset > 0) {
+      final pastTop = offset - metrics.extentBefore;
+      if (pastTop <= 0) return offset;
+      if (!_pulledByList) {
+        _pulledByList = true;
+        _holdStage();
+      }
+      _moveStage(pastTop);
+      return offset - pastTop;
+    }
+    final from = _dragFrom;
+    if (!_pulledByList || from == null) return offset;
+    final pulled = math.max(
+      0.0,
+      _geometry.mediaHeight(_stagePosition.value) -
+          _geometry.mediaHeight(from.position),
+    );
+    final undone = math.min(-offset, pulled);
+    _moveStage(-undone);
+    if (undone == pulled) {
+      // Back where the pull began: from here on this is a normal scroll.
+      _pulledByList = false;
+      _dragFrom = null;
+      _settleAt(from);
+    }
+    return offset + undone;
+  }
+
+  void _releaseListPull(double velocity) {
+    if (!mounted || !_pulledByList) return;
+    _pulledByList = false;
+    _releaseStage(velocity);
+  }
+
+  bool _onCommentsScrollEnd(ScrollEndNotification notification) {
+    _releaseListPull(
+      notification.dragDetails?.velocity.pixelsPerSecond.dy ?? 0,
+    );
+    return false;
+  }
+
+  /// Normally the end of the scroll settles the stage. This catches a list that
+  /// was replaced under the finger and never got to report its end.
+  void _onCommentsPointerEnd(PointerEvent event) =>
+      scheduleMicrotask(() => _releaseListPull(0));
+
+  // Dragging the media.
+
+  /// Whether the media fills the screen and is not on its way anywhere.
+  bool get _restsAtMedia =>
+      _stage == ViewerStage.media && _stagePosition.value < 0.01;
+
+  bool _throwsMediaAway(AxisDirection direction) =>
+      _restsAtMedia && (direction == AxisDirection.down || _dismiss.isActive);
+
+  bool _canDragMedia(AxisDirection direction) {
+    if (_zoomed) return false;
+    if (!_throwsMediaAway(direction)) return true;
+    return _dismiss.canStart(InteractivePopRoute.maybeOf(context));
+  }
+
+  void _onMediaDragStart(AxisDirection direction, Offset position) {
+    if (_throwsMediaAway(direction)) {
+      _dismiss.start(context, position);
+    } else {
+      _holdStage();
+    }
+  }
+
+  void _onMediaDragUpdate(Offset delta) {
+    if (_dragFrom == null) {
+      _dismiss.update(delta);
+    } else {
+      _moveStage(delta.dy);
+    }
+  }
+
+  void _onMediaDragEnd(Velocity velocity) {
+    if (_dragFrom == null) {
+      _dismiss.end(velocity, heroTakesOver: _hasHero);
+    } else {
+      _releaseStage(velocity.pixelsPerSecond.dy);
+    }
+  }
+
+  void _onMediaDragCancel() {
+    if (_dragFrom == null) {
+      _dismiss.cancel();
+    } else {
+      _releaseStage(0);
+    }
+  }
+
+  // Media.
+
+  /// Whether the picture flies back to the feed card when the viewer closes.
+  bool get _hasHero =>
+      widget.heroTag != null &&
+      _index == _startIndex &&
+      post.hasImage &&
+      !post.hasVideo;
+
+  bool get _chromeShownByDefault =>
+      context.read<AppState>().settings.fullscreenOverlay;
+
+  bool _isCovered(Post post, SettingsStore settings) =>
+      post.nsfw && settings.safeBrowsing;
+
+  /// In the full-screen stage a tap shows or hides the title and back button.
+  /// In the split stage it plays or pauses a video and opens a picture.
   void _onMediaTap() {
-    if (_stage == _ViewerStage.media) {
-      setState(() => _chromeVisible = !_chromeVisible);
-      return;
-    }
-    if (post.hasVideo) _videoKey.currentState?.togglePlay();
-  }
-
-  void _nextStage() {
-    switch (_stage) {
-      case _ViewerStage.media:
-        _setStage(_ViewerStage.split);
-      case _ViewerStage.split:
-        _setStage(_ViewerStage.comments);
-      case _ViewerStage.comments:
-        break;
+    if (_stage == ViewerStage.media) {
+      setState(() => _chromeShown = !_chromeShown);
+    } else if (post.hasVideo) {
+      _videoKey.currentState?.togglePlay();
+    } else {
+      _settleAt(ViewerStage.media);
     }
   }
 
-  void _previousStage() {
-    switch (_stage) {
-      case _ViewerStage.comments:
-        _setStage(_ViewerStage.split);
-      case _ViewerStage.split:
-        _setStage(_ViewerStage.media);
-      case _ViewerStage.media:
-        Navigator.of(context).maybePop();
-    }
+  void _onZoomChanged(bool zoomed) {
+    if (zoomed && _stage != ViewerStage.media) _settleAt(ViewerStage.media);
+    setState(() {
+      _zoomed = zoomed;
+      _chromeShown = !zoomed && _chromeShownByDefault;
+    });
   }
 
   /// Moves the viewer to the next post with media. Called by a left swipe on
@@ -282,198 +404,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
       // reusing the previous post's URL.
       _videoKey = GlobalKey<GagVideoPlayerState>();
       _resumeVideoAfterComments = false;
-      _mediaDragDistance = 0;
-      _commentsAtTop = true;
-      _threadFocused = false;
-      _chromeVisible = true;
+      _pulledByList = false;
+      _dragFrom = null;
+      _zoomed = false;
+      // Unlike the post that was opened from the feed, nobody has read this
+      // one's title yet.
+      _chromeShown = true;
     });
-  }
-
-  /// A right swipe anywhere in the viewer returns straight to the feed, no
-  /// matter which stage (media, split or comments) is visible.
-  void _popToFeed() => Navigator.of(context).maybePop();
-
-  void _onMediaDragStart(DragStartDetails details) {
-    _mediaDragDistance = 0;
-  }
-
-  void _onMediaDragUpdate(DragUpdateDetails details) {
-    _mediaDragDistance += details.delta.dy;
-  }
-
-  void _onMediaDragEnd(DragEndDetails details) {
-    final velocity = details.primaryVelocity ?? 0;
-    final dy = _mediaDragDistance;
-    _mediaDragDistance = 0;
-    if (velocity < -180 || dy < -60) {
-      _nextStage();
-    } else if (velocity > 180 || dy > 60) {
-      _previousStage();
-    }
-  }
-
-  bool _onCommentsScroll(ScrollNotification notification) {
-    if (notification.metrics.axis == Axis.vertical) {
-      _commentsAtTop = notification.metrics.extentBefore <= 0.5;
-    }
-    return false;
-  }
-
-  void _onCommentsPointerDown(PointerDownEvent event) {
-    _commentsDragDistance = 0;
-  }
-
-  void _onCommentsPointerMove(PointerMoveEvent event) {
-    if (_commentsAtTop) {
-      _commentsDragDistance += event.delta.dy;
-    } else {
-      _commentsDragDistance = 0;
-    }
-  }
-
-  void _onCommentsPointerUp(PointerUpEvent event) {
-    final dy = _commentsDragDistance;
-    _commentsDragDistance = 0;
-    if (_commentsAtTop && dy > 60) _previousStage();
-  }
-
-  void _onCommentsPointerCancel(PointerCancelEvent event) {
-    _commentsDragDistance = 0;
-  }
-
-  void _onCommentsHeaderDragStart(DragStartDetails details) {
-    _commentsHeaderDragDistance = 0;
-  }
-
-  void _onCommentsHeaderDragUpdate(DragUpdateDetails details) {
-    _commentsHeaderDragDistance += details.delta.dy;
-  }
-
-  void _onCommentsHeaderDragEnd(DragEndDetails details) {
-    final velocity = details.primaryVelocity ?? 0;
-    final dy = _commentsHeaderDragDistance;
-    _commentsHeaderDragDistance = 0;
-    // Swiping up on the comments bar expands comments to fill the screen,
-    // just like swiping up on the media above it.
-    if (velocity < -180 || dy < -60) _nextStage();
-  }
-
-  void _onCommentsHeaderDragCancel() {
-    _commentsHeaderDragDistance = 0;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final app = context.watch<AppState>();
-    final settings = app.settings;
-    final theme = Theme.of(context);
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    final dark = theme.brightness == Brightness.dark;
-    // In the fullscreen media stage the overlay is opt-in; the split and
-    // comments stages keep the normal chrome.
-    final chromeVisible =
-        _chromeVisible &&
-        (settings.fullscreenOverlay || _stage != _ViewerStage.media);
-
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: _stage == _ViewerStage.comments
-          ? (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
-          : SystemUiOverlayStyle.light,
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: Stack(
-          children: [
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final bodyHeight = constraints.maxHeight;
-                var splitMediaHeight = keyboard > 0
-                    ? 120.0
-                    : (bodyHeight * 0.44).clamp(180.0, 470.0);
-                splitMediaHeight = splitMediaHeight.clamp(0.0, bodyHeight);
-                final commentsFullHeight = bodyHeight - splitMediaHeight;
-                final mediaHeight = switch (_stage) {
-                  _ViewerStage.media => bodyHeight,
-                  _ViewerStage.split => splitMediaHeight,
-                  _ViewerStage.comments => 0.0,
-                };
-                final commentsHeight = bodyHeight - mediaHeight;
-
-                return Column(
-                  children: [
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      height: mediaHeight,
-                      width: double.infinity,
-                      child: _clippedStage(
-                        minHeight: splitMediaHeight,
-                        child: _media(settings, chromeVisible),
-                      ),
-                    ),
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      height: commentsHeight,
-                      width: double.infinity,
-                      child: _clippedStage(
-                        minHeight: commentsFullHeight,
-                        child: _commentsPanel(),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-            Positioned(
-              top: 0,
-              left: 0,
-              child: AnimatedOpacity(
-                opacity: chromeVisible ? 1 : 0,
-                duration: const Duration(milliseconds: 160),
-                child: IgnorePointer(
-                  ignoring: !chromeVisible,
-                  child: SafeArea(
-                    bottom: false,
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 6, top: 6),
-                      child: IconButton(
-                        onPressed: () => Navigator.of(context).maybePop(),
-                        icon: Icon(
-                          Icons.arrow_back,
-                          color: _stage == _ViewerStage.comments
-                              ? theme.colorScheme.onSurface
-                              : Colors.white,
-                        ),
-                        tooltip: 'Back',
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Lays the child out at a stable height while the surrounding animated
-  /// container clips it. This keeps the video and comments from reflowing or
-  /// overflowing while their visible area animates to zero.
-  Widget _clippedStage({required double minHeight, required Widget child}) {
-    return ClipRect(
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final height = math.max(constraints.maxHeight, minHeight);
-          return OverflowBox(
-            alignment: Alignment.topCenter,
-            minHeight: height,
-            maxHeight: height,
-            child: SizedBox(height: height, child: child),
-          );
-        },
-      ),
-    );
   }
 
   Future<void> _turnOffSafeBrowsing() async {
@@ -491,262 +428,384 @@ class _PostDetailPageState extends State<PostDetailPage> {
     }
   }
 
-  Widget _media(SettingsStore settings, bool chromeVisible) {
-    final showControls = post.hasVideo;
-    // The custom route has no Cupertino edge-swipe gesture of its own, so the
-    // swipe detectors accept the full width including the left edge.
-    final viewer = HorizontalSwipeDetector(
-      direction: SwipeDirection.right,
-      ignoreBottomHeight: showControls ? 120 : 0,
-      onSwipe: _popToFeed,
-      child: HorizontalSwipeDetector(
-        direction: SwipeDirection.left,
-        enabled: settings.swipeNextPost && _hasNextPost,
-        ignoreBottomHeight: showControls ? 120 : 0,
-        onSwipe: _nextPost,
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onVerticalDragStart: _onMediaDragStart,
-          onVerticalDragUpdate: _onMediaDragUpdate,
-          onVerticalDragEnd: _onMediaDragEnd,
-          child: ColoredBox(
-            color: Colors.black,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (post.nsfw && settings.safeBrowsing)
-                  SensitivePostCover(onTurnOff: _turnOffSafeBrowsing)
-                else if (post.hasVideo)
-                  GagVideoPlayer(
-                    key: _videoKey,
-                    url: post.videoUrl!,
-                    // Do not start a video that is already hidden behind the
-                    // comments-only stage. A shared feed video that is already
-                    // playing is paused by [_pauseVideoForComments] and handed
-                    // back on reveal.
-                    autoPlay:
-                        settings.autoplayVideos &&
-                        _stage != _ViewerStage.comments,
-                    soundEnabled: settings.playVideoSound,
-                    onToggleSound: settings.imagesOnlyFeed
-                        ? null
-                        : () {
-                            final app = context.read<AppState>();
-                            app.setVideoSound(!app.settings.videoSound);
-                          },
-                    fallbackImageUrl: post.imageUrl,
-                    initialPosition: _index == _startIndex
-                        ? widget.initialVideoPosition
-                        : null,
-                    onTap: _onMediaTap,
-                    onDoubleTap: () => _videoKey.currentState?.togglePlay(),
-                  )
-                else if (post.hasImage)
-                  Semantics(
-                    container: true,
-                    image: true,
-                    label: post.title.isNotEmpty ? post.title : 'Post image',
-                    onTap: _onMediaTap,
-                    child: GestureDetector(
-                      onTap: _onMediaTap,
-                      onDoubleTap: settings.doubleTapFullscreen
-                          ? _openFullscreen
-                          : null,
-                      child: CachedNetworkImage(
-                        cacheManager: AppImageCache.manager,
-                        imageUrl: post.imageUrl!,
-                        fit: BoxFit.contain,
-                        placeholder: (_, __) =>
-                            const Center(child: CircularProgressIndicator()),
-                        errorWidget: (_, __, ___) => const Icon(
-                          Icons.broken_image_outlined,
-                          color: Colors.white,
-                          size: 48,
-                        ),
-                      ),
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.watch<AppState>().settings;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final safeTop = MediaQuery.paddingOf(context).top;
+    // The back button stays on for screen readers, and where there is no media
+    // to tap to bring it up.
+    final chromeVisible =
+        _chromeShown ||
+        _stage != ViewerStage.media ||
+        MediaQuery.accessibleNavigationOf(context) ||
+        _isCovered(post, settings) ||
+        !(post.hasImage || post.hasVideo);
+    final media = _mediaStage(settings, chromeVisible);
+    final comments = _commentsStage(safeTop);
+
+    return SwipeBackArea(
+      canSwipe: () => !_zoomed,
+      child: AnimatedBuilder(
+        animation: _movement,
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: _statusBarStyle(dark: dark, safeTop: safeTop),
+          child: child!,
+        ),
+        child: Scaffold(
+          // [_backdrop] is the background; it has to be able to fade.
+          backgroundColor: Colors.transparent,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              _backdrop(),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  _geometry = StageGeometry.fit(
+                    bodyHeight: constraints.maxHeight,
+                    keyboard: keyboard,
+                  );
+                  return AnimatedBuilder(
+                    animation: _stagePosition,
+                    builder: (context, _) => _stages(media, comments),
+                  );
+                },
+              ),
+              Positioned(
+                top: 0,
+                left: 0,
+                child: _backButton(chromeVisible, safeTop),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// White icons over the media, and whatever suits the theme over the comments
+  /// or over the feed once it shows through.
+  SystemUiOverlayStyle _statusBarStyle({
+    required bool dark,
+    required double safeTop,
+  }) {
+    final behindMedia =
+        _geometry.mediaHeight(_stagePosition.value) > safeTop / 2 &&
+        _dismiss.progress < 0.5;
+    return behindMedia || dark
+        ? SystemUiOverlayStyle.light
+        : SystemUiOverlayStyle.dark;
+  }
+
+  Widget _backdrop() {
+    return AnimatedBuilder(
+      animation: _dismiss,
+      builder: (context, _) => ColoredBox(
+        color: Colors.black.withValues(alpha: _dismiss.backdropOpacity),
+      ),
+    );
+  }
+
+  Widget _stages(Widget media, Widget comments) {
+    final mediaHeight = _geometry.mediaHeight(_stagePosition.value);
+    final split = _geometry.splitHeight;
+    return Stack(
+      children: [
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: mediaHeight,
+          child: _clippedStage(minHeight: split, child: media),
+        ),
+        Positioned(
+          top: mediaHeight,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: _clippedStage(
+            minHeight: _geometry.bodyHeight - split,
+            child: comments,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Lays the child out at a stable height while the surrounding stage clips
+  /// it. This keeps the video and comments from reflowing or overflowing while
+  /// their visible area shrinks to zero.
+  Widget _clippedStage({required double minHeight, required Widget child}) {
+    return ClipRect(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final height = math.max(constraints.maxHeight, minHeight);
+          return OverflowBox(
+            alignment: Alignment.topCenter,
+            minHeight: height,
+            maxHeight: height,
+            child: SizedBox(height: height, child: child),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _backButton(bool visible, double safeTop) {
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    return AnimatedOpacity(
+      opacity: visible ? 1 : 0,
+      duration: const Duration(milliseconds: 160),
+      child: IgnorePointer(
+        ignoring: !visible,
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 6, top: 6),
+            child: AnimatedBuilder(
+              animation: _movement,
+              builder: (context, _) {
+                final overComments = viewerHeaderCollapse(
+                  panelTop: _geometry.mediaHeight(_stagePosition.value),
+                  safeTop: safeTop,
+                );
+                return Opacity(
+                  opacity: _dismiss.chromeOpacity,
+                  child: IconButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: Icon(
+                      Icons.arrow_back,
+                      color: Color.lerp(Colors.white, onSurface, overComments),
                     ),
-                  )
-                else
-                  const Center(
-                    child: Icon(
-                      Icons.hide_image_outlined,
-                      color: Colors.white,
-                      size: 48,
-                    ),
+                    tooltip: 'Back',
                   ),
-                _mediaTopBar(_chromeVisible),
-              ],
+                );
+              },
             ),
           ),
         ),
       ),
     );
-    final heroTag = widget.heroTag;
-    if (heroTag == null ||
-        _index != _startIndex ||
-        _stage == _ViewerStage.comments ||
-        !post.hasImage ||
-        post.hasVideo) {
-      return viewer;
+  }
+
+  Widget _mediaStage(SettingsStore settings, bool chromeVisible) {
+    return Semantics(
+      container: true,
+      customSemanticsActions: {
+        if (_stage == ViewerStage.media)
+          const CustomSemanticsAction(label: 'Show comments'): () =>
+              _settleAt(ViewerStage.split)
+        else
+          const CustomSemanticsAction(label: 'Show full screen'): () =>
+              _settleAt(ViewerStage.media),
+        if (settings.swipeNextPost && _nextIndex != null)
+          const CustomSemanticsAction(label: 'Next post'): _nextPost,
+      },
+      child: AxisDragDetector(
+        axis: Axis.vertical,
+        canStart: _canDragMedia,
+        onStart: _onMediaDragStart,
+        onUpdate: _onMediaDragUpdate,
+        onEnd: _onMediaDragEnd,
+        onCancel: _onMediaDragCancel,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            MediaDismissTransform(
+              controller: _dismiss,
+              child: NextPostPager(
+                enabled: () =>
+                    settings.swipeNextPost &&
+                    widget.siblings != null &&
+                    !_zoomed &&
+                    !_dismiss.isActive,
+                next: _nextPreview(settings),
+                onNext: _nextPost,
+                child: _media(settings),
+              ),
+            ),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: AnimatedOpacity(
+                opacity: chromeVisible ? 1 : 0,
+                duration: const Duration(milliseconds: 160),
+                child: _fadingChrome(ViewerTitleBar(title: post.title)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Fades [child] as soon as the media is being thrown away.
+  Widget _fadingChrome(Widget child) {
+    return AnimatedBuilder(
+      animation: _dismiss,
+      child: child,
+      builder: (context, child) =>
+          Opacity(opacity: _dismiss.chromeOpacity, child: child),
+    );
+  }
+
+  Widget _media(SettingsStore settings) {
+    if (_isCovered(post, settings)) {
+      return SensitivePostCover(onTurnOff: _turnOffSafeBrowsing);
     }
-    return PostMediaHero(tag: heroTag, post: post, child: viewer);
+    if (post.hasVideo) return _video(settings);
+    if (post.hasImage) return _photo(settings);
+    return const Center(
+      child: Icon(Icons.hide_image_outlined, color: Colors.white, size: 48),
+    );
   }
 
-  Widget _mediaTopBar(bool visible) {
-    return Positioned(
-      top: 0,
-      left: 0,
-      right: 0,
-      child: AnimatedOpacity(
-        opacity: visible ? 1 : 0,
-        duration: const Duration(milliseconds: 160),
-        child: IgnorePointer(
-          ignoring: !visible,
-          child: DecoratedBox(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.black54, Colors.transparent],
-              ),
-            ),
-            child: SafeArea(
-              bottom: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(height: 6),
-                  Container(
-                    width: 42,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.white38,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const SizedBox(width: 52),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(
-                            top: 2,
-                            right: 12,
-                            bottom: 10,
-                          ),
-                          child: Text(
-                            post.title.isEmpty ? 'Post' : post.title,
-                            softWrap: true,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                              height: 1.3,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+  Widget _video(SettingsStore settings) {
+    return GagVideoPlayer(
+      key: _videoKey,
+      url: post.videoUrl!,
+      // Do not start a video that is already hidden behind the comments-only
+      // stage. A shared feed video that is already playing is paused by
+      // [_pauseVideoForComments] and handed back on reveal.
+      autoPlay: settings.autoplayVideos && _stage != ViewerStage.comments,
+      soundEnabled: settings.playVideoSound,
+      onToggleSound: settings.imagesOnlyFeed
+          ? null
+          : () {
+              final app = context.read<AppState>();
+              app.setVideoSound(!app.settings.videoSound);
+            },
+      fallbackImageUrl: post.imageUrl,
+      initialPosition: _index == _startIndex
+          ? widget.initialVideoPosition
+          : null,
+      backgroundColor: Colors.transparent,
+      surfaceBuilder: (context, picture, overlay) => ZoomableMedia(
+        doubleTapToZoom: settings.doubleTapFullscreen,
+        onTap: _onMediaTap,
+        onZoomChanged: _onZoomChanged,
+        overlay: overlay,
+        child: picture,
+      ),
+      controlsBuilder: _videoControls,
+    );
+  }
+
+  /// Full screen puts the controls at the very bottom, where they have to stay
+  /// clear of the system's home indicator.
+  Widget _videoControls(BuildContext context, Widget controls) {
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    return _fadingChrome(
+      AnimatedBuilder(
+        animation: _stagePosition,
+        child: controls,
+        builder: (context, child) {
+          final fullScreen = (1 - _stagePosition.value).clamp(0.0, 1.0);
+          return Padding(
+            padding: EdgeInsets.only(bottom: safeBottom * fullScreen),
+            child: child,
+          );
+        },
       ),
     );
   }
 
-  Widget _commentsPanel() {
-    final theme = Theme.of(context);
-    final commentsOnly = _stage == _ViewerStage.comments;
-    final header = Container(
-      constraints: commentsOnly ? const BoxConstraints(minHeight: 56) : null,
-      padding: EdgeInsets.fromLTRB(commentsOnly ? 56 : 16, 10, 16, 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(
-          bottom: BorderSide(color: theme.dividerColor.withValues(alpha: 0.4)),
+  Widget _photo(SettingsStore settings) {
+    Widget image = ViewerImage(url: post.imageUrl!);
+    final heroTag = widget.heroTag;
+    if (heroTag != null && _hasHero) {
+      image = HeroMode(
+        enabled: _stage != ViewerStage.comments,
+        child: PostMediaHero(tag: heroTag, post: post, child: image),
+      );
+    }
+    return Semantics(
+      container: true,
+      image: true,
+      label: post.title.isNotEmpty ? post.title : 'Post image',
+      child: ZoomableMedia(
+        key: ValueKey('photo-${post.id}'),
+        doubleTapToZoom: settings.doubleTapFullscreen,
+        onTap: _onMediaTap,
+        onZoomChanged: _onZoomChanged,
+        child: image,
+      ),
+    );
+  }
+
+  /// What slides in while swiping to the next post. A still is enough: the real
+  /// media takes its place once the swipe has settled.
+  Widget? _nextPreview(SettingsStore settings) {
+    final index = _nextIndex;
+    if (!settings.swipeNextPost || index == null) return null;
+    final next = _posts[index];
+    if (_isCovered(next, settings)) {
+      return SensitivePostCover(onTurnOff: _turnOffSafeBrowsing);
+    }
+    final image = next.imageUrl;
+    if (image == null || image.isEmpty) return const SizedBox.expand();
+    return ViewerImage(url: image);
+  }
+
+  Widget _commentsStage(double safeTop) {
+    final fullScreen = _stage == ViewerStage.comments;
+    final header = Semantics(
+      container: true,
+      customSemanticsActions: {
+        CustomSemanticsAction(
+          label: fullScreen ? 'Show media' : 'Show comments full screen',
+        ): () =>
+            _settleAt(fullScreen ? ViewerStage.split : ViewerStage.comments),
+      },
+      child: AnimatedBuilder(
+        animation: _stagePosition,
+        builder: (context, _) => ViewerCommentsHeader(
+          post: post,
+          panelTop: _geometry.mediaHeight(_stagePosition.value),
+          safeTop: safeTop,
         ),
       ),
-      child: Row(
-        children: [
-          const Icon(Icons.mode_comment_outlined, size: 18),
-          const SizedBox(width: 8),
-          Text(
-            'Comments',
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            '${post.commentsCount}',
-            style: TextStyle(fontSize: 12, color: theme.colorScheme.outline),
-          ),
-          const Spacer(),
-          if (post.tags.isNotEmpty)
-            Flexible(
-              child: Text(
-                post.tags.take(3).map((t) => '#$t').join(' '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: theme.colorScheme.outline,
-                ),
-              ),
-            ),
-        ],
-      ),
     );
-
-    final swipeableHeader = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onVerticalDragStart: _onCommentsHeaderDragStart,
-      onVerticalDragUpdate: _onCommentsHeaderDragUpdate,
-      onVerticalDragEnd: _onCommentsHeaderDragEnd,
-      onVerticalDragCancel: _onCommentsHeaderDragCancel,
-      child: header,
-    );
-
-    return HorizontalSwipeDetector(
-      direction: SwipeDirection.right,
-      enabled: !_threadFocused,
-      onSwipe: _popToFeed,
-      child: ColoredBox(
-        color: theme.colorScheme.surface,
-        child: Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: _onCommentsPointerDown,
-          onPointerMove: _onCommentsPointerMove,
-          onPointerUp: _onCommentsPointerUp,
-          onPointerCancel: _onCommentsPointerCancel,
+    return AxisDragDetector(
+      axis: Axis.vertical,
+      // The list below scrolls itself; this covers the header and whatever
+      // stands in for the list while it loads or is empty.
+      canStart: (direction) =>
+          direction == AxisDirection.down ||
+          _stagePosition.value < ViewerStage.comments.position,
+      onStart: (_, __) => _holdStage(),
+      onUpdate: (delta) => _moveStage(delta.dy),
+      onEnd: (velocity) => _releaseStage(velocity.pixelsPerSecond.dy),
+      onCancel: () => _releaseStage(0),
+      child: Listener(
+        onPointerUp: _onCommentsPointerEnd,
+        onPointerCancel: _onCommentsPointerEnd,
+        // A Material, so taps on comments show their ink on top of it.
+        child: Material(
+          color: Theme.of(context).colorScheme.surface,
           child: Column(
             children: [
-              if (commentsOnly)
-                SafeArea(bottom: false, child: swipeableHeader)
-              else
-                swipeableHeader,
+              header,
               Expanded(
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: _onCommentsScroll,
-                  child: CommentsPage(
-                    key: ValueKey('comments-${post.id}'),
-                    post: post,
-                    embedded: true,
-                    focusCommentId: widget.focusCommentId,
-                    header: post.isPoll
-                        ? PollView(
-                            post: post,
-                            padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
-                          )
-                        : null,
-                    onInteract: _commentsInteracted,
-                    onThreadFocusChanged: (focused) {
-                      if (!mounted || focused == _threadFocused) return;
-                      setState(() => _threadFocused = focused);
-                    },
+                child: NotificationListener<ScrollEndNotification>(
+                  onNotification: _onCommentsScrollEnd,
+                  child: ScrollConfiguration(
+                    behavior: _commentsScrollBehavior,
+                    child: CommentsPage(
+                      key: ValueKey('comments-${post.id}'),
+                      post: post,
+                      embedded: true,
+                      focusCommentId: widget.focusCommentId,
+                      header: post.isPoll
+                          ? PollView(
+                              post: post,
+                              padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+                            )
+                          : null,
+                      onInteract: _commentsInteracted,
+                    ),
                   ),
                 ),
               ),

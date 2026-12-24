@@ -1,8 +1,19 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:neingag/core/settings.dart';
 import 'package:neingag/models/models.dart';
+import 'package:neingag/state/app_state.dart';
 import 'package:neingag/ui/comment_media_page.dart';
+import 'package:neingag/ui/viewer/zoomable_media.dart';
+import 'package:provider/provider.dart';
+
+class _FakeAppState extends AppState {
+  final SettingsStore _settings = SettingsStore();
+
+  @override
+  SettingsStore get settings => _settings;
+}
 
 Comment mediaComment({String? animated}) {
   return Comment.fromJson({
@@ -133,5 +144,78 @@ void main() {
     expect(find.text('GIF'), findsNothing);
     expect(find.byIcon(Icons.play_arrow), findsOneWidget);
     expect(imageUrls(tester), ['https://example.com/still.webp']);
+  });
+
+  group('full screen', () {
+    /// Lets a gesture come to rest. The loading spinner never stops, so
+    /// `pumpAndSettle` would not return.
+    Future<void> settle(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+    }
+
+    Future<void> openMedia(WidgetTester tester) async {
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: _FakeAppState(),
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => openCommentMedia(context, mediaComment()),
+                child: const Text('thread'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('thread'));
+      await settle(tester);
+      expect(find.byType(CommentMediaPage), findsOneWidget);
+    }
+
+    for (final (direction, start, drag) in const [
+      ('down', Offset(400, 200), Offset(0, 240)),
+      ('up', Offset(400, 400), Offset(0, -240)),
+      ('right', Offset(100, 300), Offset(420, 0)),
+    ]) {
+      testWidgets('dragging $direction closes the media', (tester) async {
+        await openMedia(tester);
+
+        await tester.dragFrom(start, drag);
+        await settle(tester);
+
+        expect(find.byType(CommentMediaPage), findsNothing);
+        expect(find.text('thread'), findsOneWidget);
+      });
+    }
+
+    testWidgets('a short drag keeps the media open', (tester) async {
+      await openMedia(tester);
+
+      await tester.dragFrom(const Offset(400, 200), const Offset(0, 90));
+      await settle(tester);
+
+      expect(find.byType(CommentMediaPage), findsOneWidget);
+    });
+
+    testWidgets('a zoomed picture is panned instead of closed', (tester) async {
+      await openMedia(tester);
+      const center = Offset(400, 300);
+
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(center);
+      await settle(tester);
+      final zoomed = tester.state<ZoomableMediaState>(
+        find.byType(ZoomableMedia),
+      );
+      expect(zoomed.view.scale, closeTo(2.5, 0.001));
+
+      await tester.dragFrom(center, const Offset(0, 240));
+      await settle(tester);
+      expect(find.byType(CommentMediaPage), findsOneWidget);
+      expect(zoomed.view.center.dy, lessThan(0.5));
+    });
   });
 }

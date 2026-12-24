@@ -1,16 +1,6 @@
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/widgets.dart';
 
-/// A page route that shows the next screen immediately instead of sliding in
-/// from the side. The iOS back-swipe gesture is still available.
-class InstantPageRoute<T> extends CupertinoPageRoute<T> {
-  InstantPageRoute({required super.builder, super.title, super.settings});
-
-  @override
-  Duration get transitionDuration => Duration.zero;
-
-  @override
-  Duration get reverseTransitionDuration => Duration.zero;
-}
+import 'viewer/interactive_pop_route.dart';
 
 /// How the post detail viewer enters and leaves the screen.
 enum PostDetailTransition {
@@ -30,7 +20,11 @@ enum PostDetailTransition {
 
 /// Route for [PostDetailPage] with Reddit-like motion instead of an instant
 /// screen change.
-class PostDetailRoute<T> extends PageRoute<T> {
+///
+/// [transition] describes how the viewer opens and how it closes with a back
+/// button. The viewer's own gestures move it off the screen directly instead,
+/// see [InteractivePopRoute].
+class PostDetailRoute<T> extends PageRoute<T> with InteractivePopRoute<T> {
   PostDetailRoute({
     required this.builder,
     this.transition = PostDetailTransition.standard,
@@ -87,65 +81,127 @@ class PostDetailRoute<T> extends PageRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    switch (transition) {
-      case PostDetailTransition.media:
-        // The photo itself is flown by a Hero; the viewer only fades in
-        // underneath it so both stay in sync and the hero rect is not
-        // distorted by a route-level scale.
-        final opacity = CurvedAnimation(
-          parent: animation,
-          curve: const Interval(0.05, 0.9, curve: Curves.easeOut),
-          reverseCurve: const Interval(0.05, 0.9, curve: Curves.easeIn),
-        );
-        return FadeTransition(opacity: opacity, child: child);
+    return InteractivePopTransition(
+      route: this,
+      animation: animation,
+      builder: (context, animation, gesture, child) => _PostDetailMotion(
+        animation: animation,
+        transition: transition,
+        // The thrown picture is the motion; the page around it only fades.
+        fadeOnly: gesture == InteractivePop.drop,
+        child: child,
+      ),
+      child: child,
+    );
+  }
+}
 
-      case PostDetailTransition.comments:
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        );
-        final position = Tween<Offset>(
-          begin: const Offset(0, 0.12),
-          end: Offset.zero,
-        ).animate(curved);
-        final opacity = Tween<double>(begin: 0.72, end: 1.0).animate(curved);
-        final radius = Tween<double>(begin: 24.0, end: 0.0).animate(curved);
-        return SlideTransition(
-          position: position,
-          child: FadeTransition(
-            opacity: opacity,
-            child: AnimatedBuilder(
-              animation: radius,
-              builder: (context, content) => ClipRRect(
-                borderRadius: BorderRadius.vertical(
-                  top: Radius.circular(radius.value),
-                ),
-                child: content,
-              ),
-              child: child,
-            ),
-          ),
-        );
+/// The viewer's own enter and exit motion.
+///
+/// Every transition uses the same widgets with different values, so nothing
+/// below is ever moved to another place in the tree.
+class _PostDetailMotion extends StatefulWidget {
+  const _PostDetailMotion({
+    required this.animation,
+    required this.transition,
+    required this.fadeOnly,
+    required this.child,
+  });
 
-      case PostDetailTransition.standard:
-        final opacity = CurvedAnimation(
-          parent: animation,
-          curve: const Interval(0.0, 0.78, curve: Curves.easeOut),
-          reverseCurve: const Interval(0.0, 0.78, curve: Curves.easeIn),
-        );
-        final scale = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        );
-        return FadeTransition(
-          opacity: opacity,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.94, end: 1.0).animate(scale),
-            child: child,
-          ),
-        );
+  final Animation<double> animation;
+  final PostDetailTransition transition;
+  final bool fadeOnly;
+  final Widget child;
+
+  @override
+  State<_PostDetailMotion> createState() => _PostDetailMotionState();
+}
+
+class _PostDetailMotionState extends State<_PostDetailMotion> {
+  late CurvedAnimation _fade;
+  late CurvedAnimation _movement;
+
+  @override
+  void initState() {
+    super.initState();
+    _createCurves();
+  }
+
+  @override
+  void didUpdateWidget(_PostDetailMotion oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation == widget.animation &&
+        oldWidget.transition == widget.transition) {
+      return;
     }
+    _disposeCurves();
+    _createCurves();
+  }
+
+  @override
+  void dispose() {
+    _disposeCurves();
+    super.dispose();
+  }
+
+  void _createCurves() {
+    final (begin, end) = switch (widget.transition) {
+      // The photo itself is flown by a Hero; the viewer only fades in
+      // underneath it so both stay in sync and the hero rect is not distorted
+      // by a route-level scale.
+      PostDetailTransition.media => (0.05, 0.9),
+      // The sheet is solid early on the way in and gone before it stops on the
+      // way out, so it never blinks away while it is still visible.
+      PostDetailTransition.comments => (0.0, 0.6),
+      PostDetailTransition.standard => (0.0, 0.78),
+    };
+    _fade = CurvedAnimation(
+      parent: widget.animation,
+      curve: Interval(begin, end, curve: Curves.easeOut),
+      reverseCurve: Interval(begin, end, curve: Curves.easeIn),
+    );
+    _movement = CurvedAnimation(
+      parent: widget.animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+  }
+
+  void _disposeCurves() {
+    _fade.dispose();
+    _movement.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rises =
+        widget.transition == PostDetailTransition.comments && !widget.fadeOnly;
+    final grows =
+        widget.transition == PostDetailTransition.standard && !widget.fadeOnly;
+    return SlideTransition(
+      position: _movement.drive(
+        Tween(begin: Offset(0, rises ? 0.12 : 0), end: Offset.zero),
+      ),
+      child: FadeTransition(
+        opacity: _fade,
+        child: ScaleTransition(
+          scale: _movement.drive(Tween(begin: grows ? 0.94 : 1, end: 1)),
+          child: AnimatedBuilder(
+            animation: _movement,
+            child: widget.child,
+            builder: (context, child) {
+              final radius = rises ? 24 * (1 - _movement.value) : 0.0;
+              return ClipRRect(
+                clipBehavior: radius > 0 ? Clip.antiAlias : Clip.none,
+                borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(radius),
+                ),
+                child: child,
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 }

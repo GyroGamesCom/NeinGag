@@ -3,40 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:neingag/models/models.dart';
 import 'package:neingag/ui/page_routes.dart';
 import 'package:neingag/ui/post_media_hero.dart';
+import 'package:neingag/ui/viewer/swipe_back_area.dart';
 
 void main() {
-  test('instant page route has no transition in either direction', () {
-    final route = InstantPageRoute<void>(builder: (_) => const SizedBox());
-    expect(route.transitionDuration, Duration.zero);
-    expect(route.reverseTransitionDuration, Duration.zero);
-  });
-
-  testWidgets('pops back immediately', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => Navigator.of(context).push(
-              InstantPageRoute<void>(
-                builder: (_) => const Scaffold(body: Text('viewer')),
-              ),
-            ),
-            child: const Text('feed'),
-          ),
-        ),
-      ),
-    );
-
-    await tester.tap(find.text('feed'));
-    await tester.pump();
-    expect(find.text('viewer'), findsOneWidget);
-
-    Navigator.of(tester.element(find.text('viewer'))).pop();
-    await tester.pump();
-    expect(find.text('viewer'), findsNothing);
-    expect(find.text('feed'), findsOneWidget);
-  });
-
   test('post detail transitions animate forward and backward', () {
     for (final transition in PostDetailTransition.values) {
       final route = PostDetailRoute<void>(
@@ -84,7 +53,7 @@ void main() {
     Navigator.of(tester.element(find.text('viewer'))).pop();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    // Mid-pop: it must not vanish instantly like InstantPageRoute did.
+    // Mid-pop: it must not vanish instantly.
     expect(find.text('viewer'), findsOneWidget);
 
     await tester.pumpAndSettle();
@@ -149,5 +118,100 @@ void main() {
 
     await tester.pumpAndSettle();
     expect(find.byType(PostMediaHeroShuttle), findsNothing);
+  });
+
+  group('swipe back', () {
+    const viewer = ValueKey('viewer');
+
+    Future<void> openViewer(WidgetTester tester, {bool canPop = true}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                PostDetailRoute<void>(
+                  builder: (_) => PopScope(
+                    canPop: canPop,
+                    child: const SwipeBackArea(
+                      child: Scaffold(key: viewer, body: SizedBox.expand()),
+                    ),
+                  ),
+                ),
+              ),
+              child: const Text('feed'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('feed'));
+      await tester.pumpAndSettle();
+      expect(find.text('feed'), findsNothing);
+    }
+
+    Future<TestGesture> swipe(WidgetTester tester, double distance) async {
+      final finger = await tester.startGesture(const Offset(100, 300));
+      await finger.moveBy(const Offset(20, 0));
+      await finger.moveBy(Offset(distance, 0));
+      await tester.pump();
+      return finger;
+    }
+
+    testWidgets('moves the page with the finger and shows the feed', (
+      tester,
+    ) async {
+      await openViewer(tester);
+
+      final finger = await swipe(tester, 200);
+      expect(tester.getTopLeft(find.byKey(viewer)).dx, closeTo(200, 0.001));
+      expect(find.text('feed'), findsOneWidget);
+
+      // Not far enough: the page comes back.
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.byKey(viewer)).dx, 0);
+      expect(find.text('feed'), findsNothing);
+    });
+
+    testWidgets('closes the page from past a good third of the way', (
+      tester,
+    ) async {
+      await openViewer(tester);
+
+      final finger = await swipe(tester, 400);
+      expect(find.byKey(viewer), findsOneWidget);
+      await finger.up();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(viewer), findsNothing);
+      expect(find.text('feed'), findsOneWidget);
+    });
+
+    testWidgets('a flick closes the page after a short distance', (
+      tester,
+    ) async {
+      await openViewer(tester);
+
+      await tester.flingFrom(
+        const Offset(100, 300),
+        const Offset(150, 0),
+        1500,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(viewer), findsNothing);
+    });
+
+    testWidgets('leaves a page that does not want to close alone', (
+      tester,
+    ) async {
+      await openViewer(tester, canPop: false);
+
+      final finger = await swipe(tester, 400);
+      expect(tester.getTopLeft(find.byKey(viewer)).dx, 0);
+      await finger.up();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(viewer), findsOneWidget);
+    });
   });
 }
