@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -21,6 +22,8 @@ class PostActionRow extends StatelessWidget {
     required this.onOpenComments,
     required this.onToggleSave,
   });
+
+  static const _height = 56.0;
 
   final Post post;
   final bool saved;
@@ -47,7 +50,7 @@ class PostActionRow extends StatelessWidget {
       key: ValueKey(version),
       padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
       child: SizedBox(
-        height: 56,
+        height: _height,
         width: double.infinity,
         child: CustomMultiChildLayout(
           delegate: PostActionRowLayout(
@@ -58,11 +61,49 @@ class PostActionRow extends StatelessWidget {
           ),
           children: [
             for (final spec in visible)
-              LayoutId(id: spec.id, child: _actionFor(spec.id, theme)),
+              LayoutId(
+                id: spec.id,
+                child: _tapTarget(
+                  onTap: () => _runAction(spec.id),
+                  child: _actionFor(spec.id, theme),
+                ),
+              ),
           ],
         ),
       ),
     );
+  }
+
+  /// Makes the full height of the row respond around the slim [child], so a
+  /// thumb landing just above or below a button still hits it. A tap on the
+  /// button itself is handled by the button alone.
+  Widget _tapTarget({required VoidCallback onTap, required Widget child}) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: onTap,
+      child: SizedBox(
+        height: _height,
+        child: Center(widthFactor: 1, child: child),
+      ),
+    );
+  }
+
+  void _runAction(String id) {
+    switch (id) {
+      case 'up':
+        HapticFeedback.lightImpact();
+        onVote(1);
+      case 'down':
+        HapticFeedback.lightImpact();
+        onVote(-1);
+      case 'comments':
+        onOpenComments();
+      case 'save':
+        onToggleSave();
+      case 'browser':
+        launchUrl(Uri.parse(post.link), mode: LaunchMode.externalApplication);
+    }
   }
 
   Widget _actionFor(String id, ThemeData theme) {
@@ -107,10 +148,7 @@ class PostActionRow extends StatelessWidget {
         );
       case 'browser':
         return IconButton(
-          onPressed: () => launchUrl(
-            Uri.parse(post.link),
-            mode: LaunchMode.externalApplication,
-          ),
+          onPressed: () => _runAction(id),
           visualDensity: VisualDensity.compact,
           color: scheme.onSurfaceVariant,
           icon: const Icon(Icons.ios_share_rounded),
