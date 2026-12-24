@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neingag/ui/viewer/zoom_geometry.dart';
@@ -117,6 +118,7 @@ void main() {
       await tester.tapAt(const Offset(400, 300));
 
       expect(view(tester).scale, closeTo(2.5, 0.001));
+      await tester.pump(kDoubleTapTimeout);
     });
 
     testWidgets('without double-tap zoom every tap counts at once', (
@@ -174,6 +176,7 @@ void main() {
 
       await tester.dragFrom(const Offset(700, 300), const Offset(-3000, 0));
       expect(view(tester).center.dx, closeTo(0.8, 0.001));
+      await tester.pump(kDoubleTapTimeout);
     });
   });
 }

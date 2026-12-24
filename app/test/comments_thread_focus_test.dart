@@ -161,7 +161,10 @@ Future<FakeCommentsApi> pumpComments(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  SharedPreferences.setMockInitialValues({});
+  // A session without a login method would be recovered from a cached user.
+  SharedPreferences.setMockInitialValues({
+    if (posted != null) 'login_method': 1,
+  });
   final prefs = await SharedPreferences.getInstance();
   final settings = SettingsStore();
   await settings.load();

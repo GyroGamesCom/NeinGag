@@ -48,7 +48,8 @@ void main() {
     await tester.dragFrom(const Offset(400, 50), const Offset(0, 80));
     await tester.pumpAndSettle();
 
-    expect(offers, [60.0]);
+    // The test splits the drag at the touch slop; every pixel is offered once.
+    expect(offers, [20.0, 60.0]);
   });
 
   testWidgets('the list scrolls by what the container leaves', (tester) async {
@@ -57,7 +58,8 @@ void main() {
 
     await tester.dragFrom(const Offset(400, 500), const Offset(0, -120));
 
-    expect(offers, [-100.0]);
+    expect(offers, [-20.0, -100.0]);
+    // The first part is taken whole, the second one except for 70 pixels.
     expect(controller.offset, 70);
   });
 
