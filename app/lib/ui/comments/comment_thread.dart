@@ -1,361 +1,338 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'package:neingag/models/models.dart';
+import 'package:neingag/state/app_state.dart';
 
+import 'collapsed_comment_row.dart';
+import 'comment_highlight.dart';
 import 'comment_tile.dart';
+import 'load_replies_row.dart';
+import 'offensive_comment_tile.dart';
+import 'thread_layout.dart';
+import 'thread_row.dart';
 
-/// A comment together with its (optionally expanded) replies. A vertical rail
-/// drops from below the parent's avatar down to the branch of its last reply,
-/// and each reply joins it with a short horizontal branch to its own avatar.
-class CommentThread extends StatelessWidget {
+/// The comments whose folding or unfolding should be animated.
+///
+/// Every tap creates a new instance. A thread that receives one naming a
+/// comment it shows plays the transition; one that receives null drops
+/// whatever is still running and shows the final state at once.
+class CollapseMotion {
+  const CollapseMotion(this.comments);
+
+  final Set<Comment> comments;
+}
+
+/// A top-level comment with all of its loaded replies, drawn as one list item.
+///
+/// The reply tree is flattened into rows instead of nested widgets. A quarrel
+/// between two people easily produces a chain of a hundred mentions, and
+/// flattening keeps the layout depth the same however long it gets. It also
+/// means every row of a thread is laid out together, which is what lets the
+/// page know the exact position of a comment that is scrolled out of view.
+class CommentThread extends StatefulWidget {
   const CommentThread({
     super.key,
     required this.node,
-    required this.depth,
     required this.hideOffensive,
-    this.highlightCommentId,
-    this.highlightKey,
+    this.highlight,
+    this.motion,
     required this.onOpenUser,
-    required this.onToggleReplies,
+    required this.onToggle,
+    required this.onCollapse,
     required this.onVote,
     required this.onReply,
     required this.onLoadReplies,
     required this.onShowActions,
     required this.onRevealOffensive,
-    required this.onContinueThread,
   });
 
-  /// How many indentation levels a thread draws inline before collapsing the
-  /// rest behind a "Continue this thread" link. Keeping this small leaves
-  /// enough width for body text on phones.
-  static const maxInlineDepth = 2;
-
+  /// The top-level row of the thread.
   final CommentTreeNode node;
-  final int depth;
   final bool hideOffensive;
-  final String? highlightCommentId;
-  final Key? highlightKey;
+  final CommentHighlight? highlight;
+  final CollapseMotion? motion;
 
   final ValueChanged<AppUser> onOpenUser;
-  final ValueChanged<CommentTreeNode> onToggleReplies;
+
+  /// A comment was tapped.
+  final ValueChanged<CommentTreeNode> onToggle;
+
+  /// The guide line of a comment was tapped.
+  final ValueChanged<CommentTreeNode> onCollapse;
   final void Function(Comment comment, int score) onVote;
   final ValueChanged<Comment> onReply;
-  final void Function(CommentTreeNode node, bool more) onLoadReplies;
+
+  /// The next page of replies of the thread was requested.
+  final VoidCallback onLoadReplies;
   final ValueChanged<Comment> onShowActions;
   final ValueChanged<Comment> onRevealOffensive;
-  final ValueChanged<CommentTreeNode> onContinueThread;
+
+  @override
+  State<CommentThread> createState() => _CommentThreadState();
+}
+
+class _CommentThreadState extends State<CommentThread>
+    with SingleTickerProviderStateMixin {
+  /// 1 while a branch is open, 0 while it is folded.
+  late final AnimationController _expansion;
+  late final CurvedAnimation _curve;
+
+  /// The comment whose branch is currently opening or closing.
+  Comment? _moving;
+
+  @override
+  void initState() {
+    super.initState();
+    _expansion = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+    );
+    _curve = CurvedAnimation(
+      parent: _expansion,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+  }
+
+  @override
+  void didUpdateWidget(CommentThread oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final motion = widget.motion;
+    if (identical(motion, oldWidget.motion)) return;
+    if (motion == null) {
+      _expansion.stop();
+      _moving = null;
+      return;
+    }
+    final comment = _firstShown(widget.node, motion.comments);
+    if (comment != null) _animate(comment);
+  }
+
+  @override
+  void dispose() {
+    _curve.dispose();
+    _expansion.dispose();
+    super.dispose();
+  }
+
+  /// The first of [comments] that has a row in this thread.
+  Comment? _firstShown(CommentTreeNode node, Set<Comment> comments) {
+    if (comments.contains(node.comment)) return node.comment;
+    if (node.comment.collapsed) return null;
+    for (final reply in node.replies) {
+      final found = _firstShown(reply, comments);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  void _animate(Comment comment) {
+    // A second tap during the transition turns it around where it is.
+    final resuming = identical(_moving, comment);
+    _moving = comment;
+    final done = comment.collapsed
+        ? _expansion.reverse(from: resuming ? null : 1)
+        : _expansion.forward(from: resuming ? null : 0);
+    done.then((_) {
+      if (!mounted || !identical(_moving, comment)) return;
+      if (_expansion.isAnimating) return;
+      setState(() => _moving = null);
+    });
+  }
+
+  /// Whether [comment] is replaced by the offensive comment placeholder.
+  bool _isMasked(Comment comment, AppUser? me) =>
+      widget.hideOffensive &&
+      comment.isOffensive &&
+      !comment.offensiveRevealed &&
+      !comment.isOwnedBy(me);
 
   @override
   Widget build(BuildContext context) {
-    final comment = node.comment;
-    final expanded = node.expanded;
-    final isCutoff = depth >= maxInlineDepth;
-    final highlightKey = comment.id == highlightCommentId
-        ? this.highlightKey
-        : null;
-    final tile = CommentTile(
-      node: node,
-      depth: depth,
-      hideOffensive: hideOffensive,
-      highlightKey: highlightKey,
-      showReplyControls: !isCutoff,
-      onOpenUser: onOpenUser,
-      onToggleReplies: onToggleReplies,
-      onVote: onVote,
-      onReply: onReply,
-      onLoadReplies: onLoadReplies,
-      onShowActions: onShowActions,
-      onRevealOffensive: onRevealOffensive,
-    );
-
-    Widget content = tile;
-    if (isCutoff) {
-      if (node.totalReplies > 0) {
-        content = Column(
+    final me = context.read<AppState>().user;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final layout = ThreadLayout(constraints.maxWidth);
+        final rows = <Widget>[];
+        _addBranch(rows, widget.node, const [], layout, me);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [tile, _continueRow(context)],
+          children: [...rows, const Divider(height: 1)],
         );
+      },
+    );
+  }
+
+  void _addBranch(
+    List<Widget> rows,
+    CommentTreeNode node,
+    List<CommentTreeNode> ancestors,
+    ThreadLayout layout,
+    AppUser? me,
+  ) {
+    final comment = node.comment;
+    if (identical(comment, _moving)) {
+      final branch = <Widget>[];
+      _addOpenBranch(branch, node, ancestors, layout, me);
+      rows.add(
+        _BranchTransition(
+          expansion: _curve,
+          collapsing: comment.collapsed,
+          branch: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: branch,
+          ),
+          summary: _summaryRow(node, ancestors, layout, me),
+        ),
+      );
+    } else if (comment.collapsed) {
+      rows.add(_keyed(comment, _summaryRow(node, ancestors, layout, me)));
+    } else {
+      _addOpenBranch(rows, node, ancestors, layout, me);
+    }
+  }
+
+  void _addOpenBranch(
+    List<Widget> rows,
+    CommentTreeNode node,
+    List<CommentTreeNode> ancestors,
+    ThreadLayout layout,
+    AppUser? me,
+  ) {
+    rows.add(_keyed(node.comment, _openRow(node, ancestors, layout, me)));
+    final path = [...ancestors, node];
+    if (node.repliesLoaded) {
+      for (final reply in node.replies) {
+        _addBranch(rows, reply, path, layout, me);
       }
-    } else if (expanded) {
-      // The rail hangs from below this comment's avatar and runs down to the
-      // branch of its last reply, so it never trails past the final reply it
-      // connects to.
-      final avatarRadius = CommentTile.avatarRadius(depth);
-      final railX =
-          CommentTile.horizontalPadding + avatarRadius - _railWidth / 2;
-      final railTop = CommentTile.verticalPadding + avatarRadius * 2 + 4;
-      content = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _withRailStub(context, tile, railX, railTop),
-          _replies(context, railX),
-        ],
+    }
+    if (node.awaitsReplies || node.canLoadMore) {
+      rows.add(
+        ThreadRow(
+          layout: layout,
+          ancestors: path,
+          onTapGuide: widget.onCollapse,
+          child: LoadRepliesRow(node: node, onLoad: widget.onLoadReplies),
+        ),
       );
     }
-    return content;
   }
 
-  static const _railWidth = 2.0;
-  static const _railHitWidth = 20.0;
-  static const _branchRadius = 8.0;
-
-  /// Draws the part of the rail that sits alongside this comment's own tile,
-  /// from below its avatar to the first reply row. Each reply row continues
-  /// the rail down to its own branch.
-  Widget _withRailStub(
-    BuildContext context,
-    Widget tile,
-    double railX,
-    double railTop,
-  ) {
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        tile,
-        Positioned(
-          // A wider transparent hit area around the thin rail makes it easy
-          // to tap the vertical line and collapse this comment's replies.
-          left: railX - (_railHitWidth - _railWidth) / 2,
-          top: railTop,
-          bottom: -1,
-          width: _railHitWidth,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => onToggleReplies(node),
-            child: Center(
-              child: SizedBox(
-                width: _railWidth,
-                height: double.infinity,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.outlineVariant,
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(_railWidth / 2),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
+  /// Wraps a comment's row so the page can find, measure and highlight it. The
+  /// key moves along when the comment switches between open and folded.
+  Widget _keyed(Comment comment, Widget row) {
+    final highlight = widget.highlight;
+    return HighlightFlash(
+      key: CommentRowKey(comment),
+      highlight: identical(highlight?.comment, comment) ? highlight : null,
+      child: row,
     );
   }
 
-  /// Opens the deeper replies of a row that reached [maxInlineDepth].
-  Widget _continueRow(BuildContext context) {
-    final theme = Theme.of(context);
-    final left =
-        CommentTile.horizontalPadding + CommentTile.avatarRadius(depth) * 2 + 8;
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Padding(
-        padding: EdgeInsets.only(left: left, bottom: 2),
-        child: TextButton(
-          style: TextButton.styleFrom(
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            minimumSize: const Size(0, 30),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-          onPressed: () => onContinueThread(node),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Flexible(
-                child: Text(
-                  'Continue this thread',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Icon(
-                Icons.arrow_forward_rounded,
-                size: 15,
-                color: theme.colorScheme.primary,
-              ),
-            ],
-          ),
-        ),
+  Widget _openRow(
+    CommentTreeNode node,
+    List<CommentTreeNode> ancestors,
+    ThreadLayout layout,
+    AppUser? me,
+  ) {
+    final comment = node.comment;
+    final depth = ancestors.length;
+    final avatarRadius = ThreadLayout.avatarRadius(depth);
+    final hasRowsBelow =
+        node.awaitsReplies ||
+        node.canLoadMore ||
+        (node.repliesLoaded && node.replies.isNotEmpty);
+    // Without indentation of its own a reply no longer sits visibly under its
+    // parent. Most say `@name` themselves; name the parent for the others.
+    final answered =
+        depth > layout.maxDepth && leadingMentionHandle(comment.text).isEmpty
+        ? ancestors.last.comment.user.handle
+        : null;
+    return ThreadRow(
+      layout: layout,
+      ancestors: ancestors,
+      onTapGuide: widget.onCollapse,
+      branchY: ThreadLayout.rowPadding + avatarRadius,
+      guideTop: hasRowsBelow
+          ? ThreadLayout.rowPadding + avatarRadius * 2 + 4
+          : null,
+      child: _isMasked(comment, me)
+          ? OffensiveCommentTile(
+              comment: comment,
+              depth: depth,
+              onReveal: () => widget.onRevealOffensive(comment),
+            )
+          : CommentTile(
+              node: node,
+              depth: depth,
+              answeredHandle: answered,
+              onOpenUser: widget.onOpenUser,
+              onToggle: widget.onToggle,
+              onVote: widget.onVote,
+              onReply: widget.onReply,
+              onShowActions: widget.onShowActions,
+            ),
+    );
+  }
+
+  Widget _summaryRow(
+    CommentTreeNode node,
+    List<CommentTreeNode> ancestors,
+    ThreadLayout layout,
+    AppUser? me,
+  ) {
+    return ThreadRow(
+      layout: layout,
+      ancestors: ancestors,
+      onTapGuide: widget.onCollapse,
+      child: CollapsedCommentRow(
+        node: node,
+        depth: ancestors.length,
+        masked: _isMasked(node.comment, me),
+        onToggle: widget.onToggle,
+        onShowActions: widget.onShowActions,
       ),
     );
   }
-
-  /// Left edge of a reply's content, measured from the parent thread's left.
-  /// Threads stop nesting inline at [maxInlineDepth], so this only runs for
-  /// the top levels.
-  double _replyIndent(double railX) => railX + _railWidth + 8;
-
-  /// The replies of [node], indented to the right of the rail.
-  Widget _replies(BuildContext context, double railX) {
-    final indent = _replyIndent(railX);
-    final color = Theme.of(context).colorScheme.outlineVariant;
-    final replies = node.replies;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var i = 0; i < replies.length; i++)
-          _ReplyRow(
-            railX: railX,
-            indent: indent,
-            childDepth: depth + 1,
-            isLast: i == replies.length - 1,
-            connectorColor: color,
-            onTapRail: () => onToggleReplies(node),
-            child: CommentThread(
-              node: replies[i],
-              depth: depth + 1,
-              hideOffensive: hideOffensive,
-              highlightCommentId: highlightCommentId,
-              highlightKey: highlightKey,
-              onOpenUser: onOpenUser,
-              onToggleReplies: onToggleReplies,
-              onVote: onVote,
-              onReply: onReply,
-              onLoadReplies: onLoadReplies,
-              onShowActions: onShowActions,
-              onRevealOffensive: onRevealOffensive,
-              onContinueThread: onContinueThread,
-            ),
-          ),
-      ],
-    );
-  }
 }
 
-/// One reply row inside a thread: the parent thread's rail continues down
-/// alongside it (stopping at this row's branch when it is the last reply),
-/// curves into the branch to the reply's avatar, and makes the rail tappable.
-class _ReplyRow extends StatelessWidget {
-  const _ReplyRow({
-    required this.railX,
-    required this.indent,
-    required this.childDepth,
-    required this.isLast,
-    required this.connectorColor,
-    required this.onTapRail,
-    required this.child,
+/// Cross-fades an open [branch] into its one-line [summary] while the height
+/// follows. The top edge stays put, so rows above never notice.
+class _BranchTransition extends StatelessWidget {
+  const _BranchTransition({
+    required this.expansion,
+    required this.collapsing,
+    required this.branch,
+    required this.summary,
   });
 
-  /// Left edge of the parent thread's rail in this row's coordinates.
-  final double railX;
-
-  /// Left edge of the reply's content in this row's coordinates.
-  final double indent;
-
-  final int childDepth;
-  final bool isLast;
-  final Color connectorColor;
-  final VoidCallback onTapRail;
-  final Widget child;
+  final Animation<double> expansion;
+  final bool collapsing;
+  final Widget branch;
+  final Widget summary;
 
   @override
   Widget build(BuildContext context) {
-    final avatarRadius = CommentTile.avatarRadius(childDepth);
-    final centerY = CommentTile.verticalPadding + avatarRadius;
-    final branchEndX = indent + CommentTile.horizontalPadding + avatarRadius;
     return Stack(
-      clipBehavior: Clip.none,
+      fit: StackFit.passthrough,
       children: [
-        Positioned.fill(
-          child: IgnorePointer(
-            child: CustomPaint(
-              painter: _ReplyConnectorPainter(
-                color: connectorColor,
-                railX: railX,
-                branchEndX: branchEndX,
-                centerY: centerY,
-                isLast: isLast,
-                radius: CommentThread._branchRadius,
-                strokeWidth: CommentThread._railWidth,
-              ),
-            ),
-          ),
+        SizeTransition(
+          sizeFactor: expansion,
+          alignment: Alignment.topLeft,
+          child: FadeTransition(opacity: expansion, child: branch),
         ),
-        Padding(
-          padding: EdgeInsets.only(left: indent),
-          child: child,
-        ),
-        Positioned(
-          // A wider transparent hit area around the thin rail makes it easy
-          // to tap the vertical line and collapse the parent's replies.
-          left:
-              railX -
-              (CommentThread._railHitWidth - CommentThread._railWidth) / 2,
-          top: 0,
-          bottom: isLast ? null : 0,
-          height: isLast ? centerY : null,
-          width: CommentThread._railHitWidth,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onTapRail,
+        // Only the side that is arriving reacts to taps.
+        IgnorePointer(
+          ignoring: !collapsing,
+          child: FadeTransition(
+            opacity: ReverseAnimation(expansion),
+            child: summary,
           ),
         ),
       ],
     );
   }
-}
-
-/// Paints the parent thread's rail through one reply row and the curved branch
-/// into the reply's avatar. On the last reply the rail ends at the branch
-/// instead of continuing down past the row.
-class _ReplyConnectorPainter extends CustomPainter {
-  const _ReplyConnectorPainter({
-    required this.color,
-    required this.railX,
-    required this.branchEndX,
-    required this.centerY,
-    required this.isLast,
-    required this.radius,
-    required this.strokeWidth,
-  });
-
-  final Color color;
-
-  /// Left edge of the rail in this row's coordinates.
-  final double railX;
-
-  final double branchEndX;
-  final double centerY;
-  final bool isLast;
-  final double radius;
-  final double strokeWidth;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final axisX = railX + strokeWidth / 2;
-    final curveStartY = math.max(0.0, centerY - radius);
-    final path = Path()..moveTo(axisX, 0);
-    if (isLast) {
-      path.lineTo(axisX, curveStartY);
-    } else {
-      path.lineTo(axisX, size.height);
-      path.moveTo(axisX, curveStartY);
-    }
-    path
-      ..quadraticBezierTo(axisX, centerY, axisX + radius, centerY)
-      ..lineTo(branchEndX, centerY);
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth
-        ..strokeCap = StrokeCap.round,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_ReplyConnectorPainter oldDelegate) =>
-      oldDelegate.color != color ||
-      oldDelegate.railX != railX ||
-      oldDelegate.branchEndX != branchEndX ||
-      oldDelegate.centerY != centerY ||
-      oldDelegate.isLast != isLast ||
-      oldDelegate.radius != radius ||
-      oldDelegate.strokeWidth != strokeWidth;
 }

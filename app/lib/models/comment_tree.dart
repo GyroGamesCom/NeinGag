@@ -18,6 +18,9 @@ class CommentTreeNode {
   /// The top-level comment whose flat reply list backs this node's thread.
   final Comment thread;
 
+  /// The row this one is drawn under, or null for the top-level comment.
+  CommentTreeNode? parent;
+
   /// Replies drawn directly under this row.
   final List<CommentTreeNode> replies = [];
 
@@ -33,14 +36,15 @@ class CommentTreeNode {
   /// Whether the row's replies are in memory. Simulated replies already are.
   bool get repliesLoaded => isRoot ? thread.repliesLoaded : true;
 
-  bool get expanded =>
-      repliesLoaded && !comment.collapsed && replies.isNotEmpty;
+  /// Whether this is a top-level row whose replies still have to be fetched.
+  bool get awaitsReplies => isRoot && !repliesLoaded && totalReplies > 0;
 
   /// Whether the top-level row can page in more flat replies.
   bool get canLoadMore =>
       isRoot &&
       repliesLoaded &&
       !comment.collapsed &&
+      !thread.repliesExhausted &&
       totalReplies > shownReplies &&
       (thread.childrenUrl.isNotEmpty ||
           (thread.childrenNext?.isNotEmpty ?? false));
@@ -48,6 +52,92 @@ class CommentTreeNode {
   /// The number of replies the "view more" button would load.
   int get moreReplies =>
       totalReplies > shownReplies ? totalReplies - shownReplies : 0;
+
+  /// The row showing [target] in this branch, or null when it is not part of
+  /// it.
+  CommentTreeNode? find(Comment target) {
+    if (identical(comment, target)) return this;
+    for (final reply in replies) {
+      final found = reply.find(target);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  /// Fills in parent links and reply counts below this row and returns the
+  /// number of replies it contains.
+  int _link() {
+    var count = replies.length;
+    for (final reply in replies) {
+      reply.parent = this;
+      count += reply._link();
+    }
+    totalReplies = count;
+    shownReplies = count;
+    return count;
+  }
+}
+
+/// Reuses built trees between rebuilds of the comment list.
+///
+/// Building a tree scans every reply for mentions, while the list rebuilds for
+/// each vote, highlight or toggle. A tree only depends on the reply list, the
+/// reported total and the nesting options, so it is built again only when one
+/// of those changed.
+class CommentTreeCache {
+  final _trees = Expando<_CachedTree>();
+
+  CommentTreeNode treeFor(
+    Comment root, {
+    bool nestSubReplies = true,
+    Map<String, String> replyTargets = const {},
+  }) {
+    final cached = _trees[root];
+    if (cached != null &&
+        cached.nestSubReplies == nestSubReplies &&
+        cached.targetCount == replyTargets.length &&
+        cached.childrenTotal == root.childrenTotal &&
+        _sameComments(cached.replies, root.replies)) {
+      return cached.node;
+    }
+    final node = buildCommentTree(
+      root,
+      nestSubReplies: nestSubReplies,
+      replyTargets: replyTargets,
+    );
+    _trees[root] = _CachedTree(
+      node: node,
+      nestSubReplies: nestSubReplies,
+      targetCount: replyTargets.length,
+      childrenTotal: root.childrenTotal,
+      replies: List.of(root.replies),
+    );
+    return node;
+  }
+
+  static bool _sameComments(List<Comment> a, List<Comment> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
+  }
+}
+
+class _CachedTree {
+  const _CachedTree({
+    required this.node,
+    required this.nestSubReplies,
+    required this.targetCount,
+    required this.childrenTotal,
+    required this.replies,
+  });
+
+  final CommentTreeNode node;
+  final bool nestSubReplies;
+  final int targetCount;
+  final int childrenTotal;
+  final List<Comment> replies;
 }
 
 /// Builds the rendered tree for [root]'s reply thread.
@@ -100,13 +190,9 @@ CommentTreeNode buildCommentTree(
   // The top-level row keeps 9GAG's total so "View N replies" can page in the
   // replies that have not been fetched yet. Simulated children are all in
   // memory, so their counts are the number of rows they contain.
+  rootNode._link();
   rootNode.totalReplies = math.max(root.childrenTotal, root.replies.length);
   rootNode.shownReplies = root.replies.length;
-  for (final node in nodes.values) {
-    if (identical(node, rootNode)) continue;
-    node.totalReplies = _countReplies(node);
-    node.shownReplies = node.totalReplies;
-  }
   return rootNode;
 }
 
@@ -175,14 +261,6 @@ bool _parentChainReachesRoot(
     cursor = byId[parentId];
   }
   return true;
-}
-
-int _countReplies(CommentTreeNode node) {
-  var count = node.replies.length;
-  for (final reply in node.replies) {
-    count += _countReplies(reply);
-  }
-  return count;
 }
 
 /// Reattaches rows caught in a same-second mention cycle to the top level, so
