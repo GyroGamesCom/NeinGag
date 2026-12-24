@@ -130,21 +130,40 @@ class Post {
   /// or silent GIF that is not a poll and has no video/audio media.
   bool get isImageOrGif => !isPoll && !isVideo && (hasImage || isGif);
 
+  /// The image variant shown in feeds, which [imageUrl] is taken from.
+  static Object? _feedImage(Map images) =>
+      images['image700'] ?? images['image460'] ?? images['image460sa'];
+
+  /// Width / height ratio of the picture behind [imageUrl], or null when its
+  /// metadata is missing or cannot be right.
+  double? get imageAspectRatio {
+    final images = raw['images'];
+    return images is Map ? _variantAspectRatio(_feedImage(images)) : null;
+  }
+
   /// Width / height ratio from the video variant metadata, if available.
   double? get videoAspectRatio {
     final images = raw['images'];
     if (images is! Map) return null;
-    for (final key in ['image700sv', 'image460sv']) {
-      final variant = images[key];
-      if (variant is Map) {
-        final width = (variant['width'] as num?)?.toDouble();
-        final height = (variant['height'] as num?)?.toDouble();
-        if (width != null && height != null && width > 0 && height > 0) {
-          return width / height;
-        }
-      }
+    return _variantAspectRatio(images['image700sv']) ??
+        _variantAspectRatio(images['image460sv']);
+  }
+
+  /// Cards reserve space from these ratios before the media has loaded, so a
+  /// bogus size must not leave a sliver or a screen-long hole in the feed.
+  /// Real long posts reach roughly 1:20, hence the generous lower bound.
+  static const _minAspectRatio = 0.04;
+  static const _maxAspectRatio = 12.0;
+
+  static double? _variantAspectRatio(Object? variant) {
+    if (variant is! Map) return null;
+    final width = variant['width'];
+    final height = variant['height'];
+    if (width is! num || height is! num || width <= 0 || height <= 0) {
+      return null;
     }
-    return null;
+    final ratio = width / height;
+    return ratio < _minAspectRatio || ratio > _maxAspectRatio ? null : ratio;
   }
 
   factory Post.fromJson(Map<String, dynamic> json) {
@@ -152,8 +171,7 @@ class Post {
     final videoObj = (json['video'] as Map?)?.cast<String, dynamic>();
 
     String? imageUrl;
-    final image =
-        images['image700'] ?? images['image460'] ?? images['image460sa'];
+    final image = _feedImage(images);
     if (image is Map) {
       imageUrl = image['webpUrl'] as String? ?? image['url'] as String?;
     }

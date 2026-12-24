@@ -207,6 +207,72 @@ void main() {
     expect(text.isImageOrGif, isFalse);
   });
 
+  group('aspect ratios', () {
+    Post parse(Map<String, dynamic> images) => Post.fromJson({
+      'id': 'x',
+      'url': 'https://9gag.com/gag/x',
+      'images': images,
+    });
+
+    test('come from the image variant that is shown', () {
+      final post = parse({
+        'image700': {
+          'url': 'https://example.com/700.jpg',
+          'width': 700,
+          'height': 1400,
+        },
+        'image460': {
+          'url': 'https://example.com/460.jpg',
+          'width': 460,
+          'height': 460,
+        },
+      });
+      expect(post.imageUrl, 'https://example.com/700.jpg');
+      expect(post.imageAspectRatio, 0.5);
+      expect(post.videoAspectRatio, isNull);
+
+      final small = parse({
+        'image460': {
+          'url': 'https://example.com/460.jpg',
+          'width': 460,
+          'height': 230,
+        },
+      });
+      expect(small.imageUrl, 'https://example.com/460.jpg');
+      expect(small.imageAspectRatio, 2);
+    });
+
+    test('are null when the metadata is missing or absurd', () {
+      expect(parse({}).imageAspectRatio, isNull);
+      for (final size in [
+        <String, dynamic>{},
+        {'width': 700},
+        {'width': 700, 'height': 0},
+        {'width': '700', 'height': '400'},
+        {'width': 1, 'height': 4000},
+        {'width': 4000, 'height': 1},
+      ]) {
+        final post = parse({
+          'image700': {'url': 'https://example.com/a.jpg', ...size},
+          'image700sv': {'url': 'https://example.com/a.mp4', ...size},
+        });
+        expect(post.imageAspectRatio, isNull, reason: '$size');
+        expect(post.videoAspectRatio, isNull, reason: '$size');
+      }
+    });
+
+    test('keep the shape of long posts', () {
+      final post = parse({
+        'image700': {
+          'url': 'https://example.com/long.jpg',
+          'width': 700,
+          'height': 10000,
+        },
+      });
+      expect(post.imageAspectRatio, closeTo(0.07, 0.001));
+    });
+  });
+
   test('recognises posts written by the signed-in account', () {
     final post = Post.fromJson({
       'id': 'abc',
