@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,13 +13,18 @@ import 'package:video_player/video_player.dart';
 import '../core/api/api_exception.dart';
 import '../core/log.dart';
 import '../core/media_download.dart';
+import '../core/settings.dart';
 import '../models/api_models.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
+import 'comments/collapse_all_bar.dart';
 import 'comments/comment_actions_sheet.dart';
+import 'comments/comment_composer.dart';
+import 'comments/comment_highlight.dart';
+import 'comments/comment_list_scroll.dart';
 import 'comments/comment_thread.dart';
 import 'comments/edit_comment_dialog.dart';
-import 'horizontal_swipe_detector.dart';
+import 'comments/thread_controls.dart';
 import 'profile/profile_page.dart';
 import 'widgets.dart';
 
@@ -29,7 +35,6 @@ class CommentsPage extends StatefulWidget {
     this.embedded = false,
     this.focusCommentId,
     this.onInteract,
-    this.onThreadFocusChanged,
     this.header,
   });
 
@@ -49,11 +54,6 @@ class CommentsPage extends StatefulWidget {
 
   /// Called when the user touches or scrolls the comment area.
   final VoidCallback? onInteract;
-
-  /// Called when a focused "Continue this thread" view opens or closes. The
-  /// host can use it to suspend its own right-swipe gesture while the nested
-  /// thread should handle the swipe instead.
-  final ValueChanged<bool>? onThreadFocusChanged;
 
   @override
   State<CommentsPage> createState() => _CommentsPageState();
@@ -76,17 +76,31 @@ class _CommentsPageState extends State<CommentsPage> {
     (label: 'Impersonation', code: 11),
   ];
 
+  /// How close to the end of the list the next page of comments is fetched.
+  static const _autoLoadExtent = 600.0;
+
   final _controller = TextEditingController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
+  final _anchorKey = GlobalKey();
+  final _trees = CommentTreeCache();
 
-  /// Identifies the comment that was just posted so it can be scrolled into
-  /// view after the next build.
-  final _postedKey = GlobalKey();
-  String? _postedId;
+  /// The latest folding or unfolding to animate, or null when the last change
+  /// has to show up at once.
+  CollapseMotion? _motion;
+  CommentHighlight? _highlight;
+
+  /// The thread the reader is inside of while its top-level comment is
+  /// scrolled out of view.
+  final _currentThread = ValueNotifier<Comment?>(null);
+  bool _threadUpdateScheduled = false;
+
+  /// Identifies the running search in [_scrollToComment], so a newer one stops
+  /// it.
+  int _scrollSearch = 0;
+  double _viewportHeight = 0;
 
   /// Comment opened from a notification, scrolled to once it is loaded.
-  final _focusKey = GlobalKey();
   String? _focusId;
   bool _focusRevealed = false;
   bool _focusLoading = false;
@@ -94,13 +108,6 @@ class _CommentsPageState extends State<CommentsPage> {
 
   List<Comment> _comments = [];
   Map<String, int> _commentVotes = {};
-
-  /// Focused threads opened with "Continue this thread". Each entry renders a
-  /// deeper comment as a fresh root and remembers the scroll offset to restore
-  /// when going back to it.
-  final List<({String commentId, double scrollOffset})> _threadStack = [];
-  double _allCommentsOffset = 0;
-  bool? _reportedThreadFocus;
 
   /// Exact reply targets recorded for comments posted in this session. 9GAG's
   /// flat threads only keep an `@name`, which is ambiguous when that user has
@@ -113,9 +120,15 @@ class _CommentsPageState extends State<CommentsPage> {
   String _replyToName = '';
   String? _next;
   bool _loadingMore = false;
+  bool _loadMoreFailed = false;
+
+  /// Whether reaching the end of the list may fetch the next page by itself.
+  /// Off after an error or a page without anything new, so the reader decides
+  /// when to try again.
+  bool _autoLoad = true;
 
   final _picker = ImagePicker();
-  _CommentAttachment? _attachment;
+  CommentAttachment? _attachment;
 
   /// True from the attach tap until the picked file is ready. On iOS the
   /// plugin keeps the request open after the picker closes while it copies the
@@ -130,6 +143,7 @@ class _CommentsPageState extends State<CommentsPage> {
     super.initState();
     final focus = widget.focusCommentId?.trim() ?? '';
     _focusId = focus.isEmpty ? null : focus;
+    _scroll.addListener(_onScroll);
     _load();
   }
 
@@ -138,6 +152,7 @@ class _CommentsPageState extends State<CommentsPage> {
     _controller.dispose();
     _focus.dispose();
     _scroll.dispose();
+    _currentThread.dispose();
     super.dispose();
   }
 
@@ -162,10 +177,10 @@ class _CommentsPageState extends State<CommentsPage> {
           for (final comment in _comments) {
             _applyVote(comment);
           }
-          _next = page.next;
-          _pruneThreadStack();
+          _next = _usableCursor(page.next);
+          _loadMoreFailed = false;
+          _autoLoad = true;
         });
-        _notifyThreadFocusChanged();
       }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -204,6 +219,11 @@ class _CommentsPageState extends State<CommentsPage> {
         cursor: cursor,
       );
       if (!mounted) return;
+      // Replies are sorted under the comment they answer, which can be above
+      // what is on screen by now.
+      _holdReadingPosition(
+        preferred: more ? _lastShownReply(_treeOf(comment)).comment : null,
+      );
       setState(() {
         if (!more) comment.replies.clear();
         final known = comment.replies.map((reply) => reply.id).toSet();
@@ -214,6 +234,7 @@ class _CommentsPageState extends State<CommentsPage> {
         }
         comment.repliesLoaded = true;
         comment.childrenNext = page.next;
+        comment.repliesExhausted = page.next?.isEmpty ?? true;
         comment.loadingReplies = false;
       });
       unawaited(_revealFocusedComment());
@@ -225,39 +246,108 @@ class _CommentsPageState extends State<CommentsPage> {
     }
   }
 
-  void _toggleReplies(CommentTreeNode node) {
+  /// Handles a tap on a comment. Like on 9GAG, the first tap on a top-level
+  /// comment fetches its replies; every other tap folds or opens the comment.
+  void _toggleComment(CommentTreeNode node) {
     final comment = node.comment;
-    if (node.totalReplies <= 0) return;
-    if (node.isRoot && !comment.repliesLoaded) {
-      if (!comment.loadingReplies) _loadReplies(comment);
+    if (node.awaitsReplies && !comment.collapsed) {
+      _loadReplies(comment);
       return;
     }
-    setState(() => comment.collapsed = !comment.collapsed);
+    _setCollapsed(comment, !comment.collapsed);
+  }
+
+  /// Folds or opens [comment] without the reader losing their place.
+  ///
+  /// Nothing above the comment changes, so its row stays where it is as long
+  /// as its top edge is on screen. When it is not, the list would be left
+  /// somewhere in the content that follows. The row's offset is still valid
+  /// after the change, so the list moves there within the same frame.
+  void _setCollapsed(Comment comment, bool collapsed) {
+    final row = commentRowBox(comment);
+    final top = row == null ? null : revealOffsetOf(row);
+    final land = collapsed && top != null && top < _scroll.offset - 0.5;
+    setState(() {
+      comment.collapsed = collapsed;
+      _motion = land || MediaQuery.disableAnimationsOf(context)
+          ? null
+          : CollapseMotion({comment});
+      if (land) _highlight = CommentHighlight.landing(comment);
+    });
+    if (land) _scroll.jumpTo(top);
+  }
+
+  bool get _allCollapsed => _comments.every((comment) => comment.collapsed);
+
+  /// Folds or opens every top-level comment. Replies that were never loaded
+  /// stay unloaded.
+  void _setAllCollapsed(bool collapsed) {
+    final changed = {
+      for (final comment in _comments)
+        if (comment.collapsed != collapsed) comment,
+    };
+    setState(() {
+      for (final comment in changed) {
+        comment.collapsed = collapsed;
+      }
+      _motion = MediaQuery.disableAnimationsOf(context)
+          ? null
+          : CollapseMotion(changed);
+    });
+  }
+
+  /// A cursor that leads to another page, or null. An empty or repeated one
+  /// would fetch the same comments over and over.
+  String? _usableCursor(String? next, {String? current}) =>
+      next == null || next.isEmpty || next == current ? null : next;
+
+  void _onScroll() {
+    _scheduleThreadUpdate();
+    if (_autoLoad && _scroll.position.extentAfter < _autoLoadExtent) {
+      _loadMoreComments();
+    }
   }
 
   Future<void> _loadMoreComments() async {
-    if (_next == null || _loadingMore) return;
-    setState(() => _loadingMore = true);
+    final cursor = _next;
+    if (cursor == null || _loadingMore) return;
+    setState(() {
+      _loadingMore = true;
+      _loadMoreFailed = false;
+    });
     try {
       final page = await context.read<AppState>().api.comments(
         widget.post,
-        cursor: _next,
+        cursor: cursor,
       );
       if (!mounted) return;
       setState(() {
-        for (final comment in page.comments) {
+        final keepCollapsed = _allCollapsed;
+        final known = _comments.map((comment) => comment.id).toSet();
+        // Comments move between pages while people vote, so a page can repeat
+        // some that are listed already.
+        final added = [
+          for (final comment in page.comments)
+            if (comment.id.isEmpty || known.add(comment.id)) comment,
+        ];
+        for (final comment in added) {
           _applyVote(comment);
+          comment.collapsed = keepCollapsed;
         }
-        _comments.addAll(page.comments);
-        _next = page.next;
+        _comments.addAll(added);
+        _next = _usableCursor(page.next, current: cursor);
+        _autoLoad = added.isNotEmpty;
         _loadingMore = false;
       });
       unawaited(_revealFocusedComment());
     } catch (e) {
+      logError('Failed to load more comments: $e');
       if (!mounted) return;
-      setState(() => _loadingMore = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Could not load comments: $e')));
+      setState(() {
+        _loadingMore = false;
+        _loadMoreFailed = true;
+        _autoLoad = false;
+      });
     }
   }
 
@@ -316,7 +406,6 @@ class _CommentsPageState extends State<CommentsPage> {
         }
         _attachment = null;
         if (posted == null) return;
-        _postedId = posted.id.isEmpty ? null : posted.id;
         if (posted.id.isNotEmpty && replyToId.isNotEmpty) {
           _replyTargets[posted.id] = replyToId;
         }
@@ -332,23 +421,8 @@ class _CommentsPageState extends State<CommentsPage> {
             parent.childrenTotal += 1;
           }
           parent.repliesLoaded = true;
-          parent.collapsed = false;
         }
-        // The answered row may itself be collapsed; open it so the new nested
-        // reply is rendered and can be scrolled into view.
-        replyTarget?.collapsed = false;
       });
-      if (posted != null && replyTarget != null) {
-        // A reply to a comment at the nesting cutoff would sit behind the
-        // "Continue this thread" link, so open that thread to show it.
-        final depth = _currentDepthInView(
-          replyTarget,
-          context.read<AppState>().settings.nestSubReplies,
-        );
-        if (depth != null && depth >= CommentThread.maxInlineDepth) {
-          _focusThread(replyTarget.id);
-        }
-      }
       if (parentId.isNotEmpty && follow) {
         _markThreadFollowing(parentId);
       }
@@ -369,12 +443,10 @@ class _CommentsPageState extends State<CommentsPage> {
         }
       }
       if (posted != null) {
-        // A media comment's picture can be missing from the create response;
-        // the comment list always carries it.
         if (media != null && !posted.hasMedia) {
-          await _refreshComments();
+          await _refreshPostedMedia(posted, isReply: parentId.isNotEmpty);
         }
-        _revealPostedComment();
+        _revealPostedComment(posted);
       } else {
         await _refreshComments();
       }
@@ -496,7 +568,7 @@ class _CommentsPageState extends State<CommentsPage> {
       }
       if (!mounted) return;
       setState(() {
-        _attachment = _CommentAttachment(
+        _attachment = CommentAttachment(
           file: picked,
           sizeBytes: size,
           isVideo: video,
@@ -538,20 +610,39 @@ class _CommentsPageState extends State<CommentsPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// Brings the just-posted comment into view after the list rebuilds, so a
-  /// reply does not leave the reader looking at their old scroll position.
-  void _revealPostedComment() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final target = _postedKey.currentContext;
-      if (target == null) return;
-      Scrollable.ensureVisible(
-        target,
-        alignment: 0.3,
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOut,
+  /// Brings the just-posted comment into view, so a reply does not leave the
+  /// reader looking at their old scroll position.
+  void _revealPostedComment(Comment posted) {
+    if (!mounted) return;
+    // A reload in between may have replaced it with the server's copy.
+    final shown = posted.id.isEmpty ? null : _findComment(_comments, posted.id);
+    _revealComment(shown ?? posted);
+  }
+
+  /// Fetches the picture of a just-posted media comment. It can be missing
+  /// from the create response, while the comment list always carries it.
+  Future<void> _refreshPostedMedia(
+    Comment posted, {
+    required bool isReply,
+  }) async {
+    if (!isReply) {
+      await _refreshComments();
+      return;
+    }
+    // Reloading the whole list would close the thread that was just answered,
+    // so only the reply itself is replaced.
+    try {
+      final page = await context.read<AppState>().api.anchoredComments(
+        widget.post,
+        posted.id,
+        level: 2,
       );
-    });
+      final fresh = _findComment(page.comments, posted.id);
+      if (!mounted || fresh == null) return;
+      setState(() => _replaceCommentInTree(_comments, posted.id, fresh));
+    } catch (e) {
+      logError('Failed to load the posted comment media: $e');
+    }
   }
 
   /// Reloads the list without replacing it with a spinner. Used only when the
@@ -567,10 +658,10 @@ class _CommentsPageState extends State<CommentsPage> {
         for (final comment in _comments) {
           _applyVote(comment);
         }
-        _next = page.next;
-        _pruneThreadStack();
+        _next = _usableCursor(page.next);
+        _loadMoreFailed = false;
+        _autoLoad = true;
       });
-      _notifyThreadFocusChanged();
       if (offset != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || !_scroll.hasClients) return;
@@ -618,134 +709,224 @@ class _CommentsPageState extends State<CommentsPage> {
     return null;
   }
 
-  /// Finds [id] in [root]'s rendered tree, together with its nesting depth.
-  ({CommentTreeNode node, int depth})? _findNodeInfo(
-    CommentTreeNode root,
-    String id, [
-    int depth = 0,
-  ]) {
-    if (root.comment.id == id) return (node: root, depth: depth);
-    for (final child in root.replies) {
-      final found = _findNodeInfo(child, id, depth + 1);
-      if (found != null) return found;
-    }
-    return null;
-  }
+  /// The rendered tree of the top-level comment [root].
+  CommentTreeNode _treeOf(Comment root) => _trees.treeFor(
+    root,
+    nestSubReplies: context.read<AppState>().settings.nestSubReplies,
+    replyTargets: _replyTargets,
+  );
 
-  /// The rendered nodes from [root] down to [id], or null when [id] is not in
-  /// the tree.
-  List<CommentTreeNode>? _nodePath(CommentTreeNode root, String id) {
-    if (root.comment.id == id) return [root];
-    for (final child in root.replies) {
-      final path = _nodePath(child, id);
-      if (path != null) return [root, ...path];
-    }
-    return null;
-  }
-
-  /// Finds [comment]'s row in its current rendered thread.
+  /// Finds [comment]'s row in its rendered thread.
   CommentTreeNode? _displayNode(Comment comment) {
     final root = _topLevelThreadOf(comment);
-    if (root == null) return null;
-    final tree = buildCommentTree(
-      root,
-      nestSubReplies: context.read<AppState>().settings.nestSubReplies,
-      replyTargets: _replyTargets,
-    );
-    return _findNodeInfo(tree, comment.id)?.node;
+    return root == null ? null : _treeOf(root).find(comment);
   }
 
-  /// Depth at which [comment] is drawn in the currently focused view, or null
-  /// when it is not part of the loaded tree.
-  int? _currentDepthInView(Comment comment, bool nestSubReplies) {
-    final root = _topLevelThreadOf(comment);
-    if (root == null) return null;
-    final tree = buildCommentTree(
-      root,
-      nestSubReplies: nestSubReplies,
-      replyTargets: _replyTargets,
-    );
-    final info = _findNodeInfo(tree, comment.id);
-    if (info == null) return null;
-    if (_threadStack.isEmpty) return info.depth;
-    final focus = _findNodeInfo(tree, _threadStack.last.commentId);
-    if (focus == null) return info.depth;
-    return info.depth - focus.depth;
-  }
-
-  /// The row shown as the root of the focused thread, if any.
-  CommentTreeNode? _focusedNode(bool nestSubReplies) {
-    if (_threadStack.isEmpty) return null;
-    final comment = _findComment(_comments, _threadStack.last.commentId);
-    if (comment == null) return null;
-    final root = _topLevelThreadOf(comment);
-    if (root == null) return null;
-    final tree = buildCommentTree(
-      root,
-      nestSubReplies: nestSubReplies,
-      replyTargets: _replyTargets,
-    );
-    return _findNodeInfo(tree, comment.id)?.node;
-  }
-
-  double get _currentScrollOffset => _scroll.hasClients ? _scroll.offset : 0;
-
-  void _saveCurrentScroll() {
-    if (_threadStack.isNotEmpty) {
-      final last = _threadStack.last;
-      _threadStack[_threadStack.length - 1] = (
-        commentId: last.commentId,
-        scrollOffset: _currentScrollOffset,
-      );
-    } else {
-      _allCommentsOffset = _currentScrollOffset;
+  /// The row a thread currently ends with.
+  CommentTreeNode _lastShownReply(CommentTreeNode node) {
+    var last = node;
+    while (!last.comment.collapsed && last.replies.isNotEmpty) {
+      last = last.replies.last;
     }
+    return last;
   }
 
-  void _notifyThreadFocusChanged() {
-    final focused = _threadStack.isNotEmpty;
-    if (_reportedThreadFocus == focused) return;
-    _reportedThreadFocus = focused;
-    widget.onThreadFocusChanged?.call(focused);
+  /// Keeps what the reader is looking at in place while rows around it change.
+  ///
+  /// Holds on to [preferred] when it is on screen and otherwise to the comment
+  /// a quarter down the list, roughly where people read.
+  void _holdReadingPosition({Comment? preferred}) {
+    final sliver = _anchorKey.currentContext?.findRenderObject();
+    if (sliver is! RenderSliverScrollAnchor || !_scroll.hasClients) return;
+    final top = _scroll.offset;
+    final height = _scroll.position.viewportDimension;
+    final target = preferred == null ? null : commentRowBox(preferred);
+    if (target != null) {
+      final offset = revealOffsetOf(target);
+      if (offset >= top && offset < top + height) {
+        sliver.hold(target);
+        return;
+      }
+    }
+    RenderBox? held;
+    var heldOffset = double.negativeInfinity;
+    for (final thread in _comments) {
+      if (commentThreadBox(thread) == null) continue;
+      for (final comment in [thread, ...thread.replies]) {
+        final row = commentRowBox(comment);
+        if (row == null) continue;
+        final offset = revealOffsetOf(row);
+        if (offset > heldOffset && offset <= top + height / 4) {
+          held = row;
+          heldOffset = offset;
+        }
+      }
+    }
+    if (held != null) sliver.hold(held);
   }
 
-  void _focusThread(String commentId) {
-    _saveCurrentScroll();
-    setState(() {
-      _threadStack.add((commentId: commentId, scrollOffset: 0));
-    });
-    _restoreScroll(0);
-    _notifyThreadFocusChanged();
-  }
-
-  void _openFocusedThread(CommentTreeNode node) =>
-      _focusThread(node.comment.id);
-
-  void _exitFocusedThread() {
-    if (_threadStack.isEmpty) return;
-    setState(() => _threadStack.removeLast());
-    final offset = _threadStack.isNotEmpty
-        ? _threadStack.last.scrollOffset
-        : _allCommentsOffset;
-    _restoreScroll(offset);
-    _notifyThreadFocusChanged();
-  }
-
-  void _restoreScroll(double offset) {
+  /// Finds out which thread the reader is in once the current frame is laid
+  /// out.
+  void _scheduleThreadUpdate() {
+    if (_threadUpdateScheduled) return;
+    _threadUpdateScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      _scroll.jumpTo(
-        offset.clamp(0.0, _scroll.position.maxScrollExtent).toDouble(),
-      );
+      _threadUpdateScheduled = false;
+      if (mounted) _currentThread.value = _threadBeingRead();
     });
   }
 
-  /// Drops focused views whose comment no longer exists after a mutation.
-  void _pruneThreadStack() {
-    while (_threadStack.isNotEmpty &&
-        _findComment(_comments, _threadStack.last.commentId) == null) {
-      _threadStack.removeLast();
+  /// The thread at the top of the list, if its top-level comment is out of
+  /// view and there is still a good part of it left to read. Without the
+  /// second condition the controls would blink on every short thread.
+  Comment? _threadBeingRead() {
+    if (!_scroll.hasClients) return null;
+    final top = _scroll.offset;
+    for (final comment in _comments) {
+      final thread = commentThreadBox(comment);
+      if (thread == null) continue;
+      final start = revealOffsetOf(thread);
+      final end = start + thread.size.height;
+      if (end <= top) continue;
+      final root = commentRowBox(comment);
+      if (start >= top || root == null) return null;
+      final hidden = revealOffsetOf(root) + root.size.height <= top;
+      final left = end - top;
+      return hidden && left > _scroll.position.viewportDimension * 0.4
+          ? comment
+          : null;
     }
+    return null;
+  }
+
+  void _collapseCurrentThread() {
+    final comment = _currentThread.value;
+    if (comment != null) _setCollapsed(comment, true);
+  }
+
+  void _scrollToNextThread() {
+    final comment = _currentThread.value;
+    final thread = comment == null ? null : commentThreadBox(comment);
+    if (thread == null) return;
+    // The next thread starts where this one ends, built already or not.
+    _scrollTo(revealOffsetOf(thread) + thread.size.height);
+  }
+
+  void _scrollToPreviousThread() {
+    final comment = _currentThread.value;
+    if (comment == null) return;
+    final index = _comments.indexOf(comment);
+    _scrollToComment(index > 0 ? _comments[index - 1] : comment, alignment: 0);
+  }
+
+  void _scrollTo(double offset) {
+    final position = _scroll.position;
+    final target = offset
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scroll.jumpTo(target);
+      return;
+    }
+    _scroll.animateTo(
+      target,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  /// Scrolls [comment]'s row to [alignment] in the list, where 0 is the top.
+  ///
+  /// Threads are built lazily, so a row further away has no position yet. The
+  /// list then jumps towards it until it does, which takes a frame or two.
+  void _scrollToComment(
+    Comment comment, {
+    double alignment = 0.25,
+    VoidCallback? onReached,
+  }) {
+    final search = ++_scrollSearch;
+    void step(int attempt) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || search != _scrollSearch || !_scroll.hasClients) return;
+        final position = _scroll.position;
+        final row = commentRowBox(comment);
+        if (row != null) {
+          // Never push the start of a comment taller than the list out of it.
+          final room = math.max(
+            0.0,
+            position.viewportDimension - row.size.height,
+          );
+          _scrollTo(revealOffsetOf(row) - room * alignment);
+          onReached?.call();
+          return;
+        }
+        final next = attempt < 40 ? _offsetTowards(comment) : null;
+        if (next == null || (next - position.pixels).abs() < 1) return;
+        _scroll.jumpTo(next);
+        step(attempt + 1);
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+
+    step(0);
+  }
+
+  /// A scroll offset closer to [comment], whose thread is not built right now.
+  /// Null when it is not listed.
+  double? _offsetTowards(Comment comment) {
+    final thread = _topLevelThreadOf(comment);
+    final target = thread == null ? -1 : _comments.indexOf(thread);
+    if (target < 0) return null;
+    final first = _comments.indexWhere((c) => commentThreadBox(c) != null);
+    final last = _comments.lastIndexWhere((c) => commentThreadBox(c) != null);
+    final position = _scroll.position;
+    // Aiming half a screen past the edge of the built threads is certain to
+    // build the neighbouring one; the ones beyond it are estimated.
+    final overlap = position.viewportDimension / 2;
+    final average = position.maxScrollExtent / _comments.length;
+    final double offset;
+    if (first < 0) {
+      // Only a tall header is on screen so far.
+      offset = position.pixels + position.viewportDimension;
+    } else if (target < first) {
+      offset =
+          revealOffsetOf(commentThreadBox(_comments[first])!) -
+          overlap -
+          (first - target - 1) * average;
+    } else if (target > last) {
+      final box = commentThreadBox(_comments[last])!;
+      offset =
+          revealOffsetOf(box) +
+          box.size.height -
+          overlap +
+          (target - last - 1) * average;
+    } else {
+      return null;
+    }
+    return offset
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+  }
+
+  /// Opens everything [comment] is folded into and scrolls to it.
+  void _revealComment(Comment comment) {
+    final thread = _topLevelThreadOf(comment);
+    if (thread == null) return;
+    setState(() {
+      // The rows have to reach their final size at once to be measured.
+      _motion = null;
+      if (!identical(thread, comment)) thread.repliesLoaded = true;
+      var node = _treeOf(thread).find(comment);
+      while (node != null) {
+        node.comment.collapsed = false;
+        node = node.parent;
+      }
+    });
+    _scrollToComment(
+      comment,
+      onReached: () =>
+          setState(() => _highlight = CommentHighlight.reveal(comment)),
+    );
   }
 
   /// Reveals the comment a notification pointed at.
@@ -761,7 +942,7 @@ class _CommentsPageState extends State<CommentsPage> {
 
     final loaded = _findComment(_comments, id);
     if (loaded != null) {
-      _revealCommentNode(loaded);
+      _openNotifiedComment(loaded);
       return;
     }
     if (_focusLoading || _focusAnchorAttempted) return;
@@ -789,6 +970,9 @@ class _CommentsPageState extends State<CommentsPage> {
       }
       if (!mounted) return;
 
+      for (final comment in [...page.comments, ...?parentPage?.comments]) {
+        _applyVote(comment);
+      }
       setState(() {
         _mergeComments(_comments, parentPage?.comments ?? const []);
         if (target!.level <= 1) {
@@ -797,7 +981,6 @@ class _CommentsPageState extends State<CommentsPage> {
           final parent = _findComment(_comments, target.parent);
           if (parent != null) {
             parent.repliesLoaded = true;
-            parent.collapsed = false;
             final known = parent.replies.map((reply) => reply.id).toSet();
             for (final reply in page.comments) {
               if (reply.id != parent.id && known.add(reply.id)) {
@@ -811,7 +994,7 @@ class _CommentsPageState extends State<CommentsPage> {
         }
       });
       final revealed = _findComment(_comments, id);
-      if (revealed != null) _revealCommentNode(revealed);
+      if (revealed != null) _openNotifiedComment(revealed);
     } catch (e) {
       // A comment can be deleted between the notification and the tap; leave
       // the regular comment list in place instead of showing an error page.
@@ -838,77 +1021,14 @@ class _CommentsPageState extends State<CommentsPage> {
     }
   }
 
-  /// Scrolls [comment] into view and marks it as the highlighted row.
-  void _revealCommentNode(Comment comment) {
+  /// Shows the comment the page was opened for, once.
+  void _openNotifiedComment(Comment comment) {
     if (_focusRevealed) return;
-    final nestSubReplies = context.read<AppState>().settings.nestSubReplies;
-    final root = _topLevelThreadOf(comment);
-    List<CommentTreeNode>? path;
-    if (root != null) {
-      final tree = buildCommentTree(
-        root,
-        nestSubReplies: nestSubReplies,
-        replyTargets: _replyTargets,
-      );
-      path = _nodePath(tree, comment.id);
-    }
-    setState(() {
-      _expandPath(_comments, comment.id);
-      // A notified comment is what the reader asked to see, even when the
-      // "Hide offensive comments" placeholder would otherwise mask it.
-      if (comment.isOffensive) comment.offensiveRevealed = true;
-    });
-    // Rows past the inline nesting cutoff are never built in the full list,
-    // which used to leave the reveal scrolling to the "Load more comments"
-    // footer without finding the target. Opening its parent as a focused
-    // thread keeps the notified reply (now one level deep) visible in context.
-    if (path != null && path.length - 1 > CommentThread.maxInlineDepth) {
-      _focusThread(path[path.length - 2].comment.id);
-    }
-    _scrollToFocusKey(attempt: 0);
-  }
-
-  /// The comment list is lazy, so a target further down has no render object
-  /// yet. Step through the list until it is built and then let
-  /// [Scrollable.ensureVisible] center it exactly.
-  void _scrollToFocusKey({required int attempt}) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _focusRevealed) return;
-      final target = _focusKey.currentContext;
-      if (target != null) {
-        _focusRevealed = true;
-        Scrollable.ensureVisible(
-          target,
-          alignment: 0.25,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-        return;
-      }
-      if (attempt >= 40 || !_scroll.hasClients) return;
-      final position = _scroll.position;
-      final next = (position.pixels + position.viewportDimension * 0.85).clamp(
-        0.0,
-        position.maxScrollExtent,
-      );
-      if (next <= position.pixels + 1) return;
-      _scroll.jumpTo(next);
-      _scrollToFocusKey(attempt: attempt + 1);
-    });
-  }
-
-  /// Expands every thread on the path to [id] so the highlighted row is
-  /// actually laid out.
-  bool _expandPath(List<Comment> comments, String id) {
-    for (final comment in comments) {
-      if (comment.id == id) return true;
-      if (_expandPath(comment.replies, id)) {
-        comment.collapsed = false;
-        comment.repliesLoaded = true;
-        return true;
-      }
-    }
-    return false;
+    _focusRevealed = true;
+    // It is what the reader asked to see, even when the "Hide offensive
+    // comments" placeholder would otherwise mask it.
+    comment.offensiveRevealed = true;
+    _revealComment(comment);
   }
 
   /// Marks every loaded comment in [commentId]'s thread as followed. Used after
@@ -1161,11 +1281,8 @@ class _CommentsPageState extends State<CommentsPage> {
     final app = context.read<AppState>();
     await app.blockUserAccount(accountId);
     if (!mounted) return;
-    setState(() {
-      _removeCommentsByAccount(_comments, accountId);
-      _pruneThreadStack();
-    });
-    _notifyThreadFocusChanged();
+    _holdReadingPosition();
+    setState(() => _removeCommentsByAccount(_comments, accountId));
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('User blocked')));
   }
@@ -1253,23 +1370,19 @@ class _CommentsPageState extends State<CommentsPage> {
             if (parent != null) {
               parent.childrenTotal += 1;
               parent.repliesLoaded = true;
-              parent.collapsed = false;
             }
           }
         } else {
           _replaceCommentInTree(_comments, comment.id, posted);
         }
-        _postedId = posted.id;
-        _pruneThreadStack();
       });
-      _notifyThreadFocusChanged();
       try {
         await app.db.setCommentVote(comment.id, 0);
       } catch (e) {
         logError('Failed to clear edited comment vote: $e');
       }
       _showMessage('Comment edited');
-      _revealPostedComment();
+      _revealPostedComment(posted);
     } catch (e) {
       if (mounted) _showMessage('Could not edit comment: $e');
     }
@@ -1301,9 +1414,7 @@ class _CommentsPageState extends State<CommentsPage> {
         } else {
           _removeCommentFromTree(_comments, comment.id);
         }
-        _pruneThreadStack();
       });
-      _notifyThreadFocusChanged();
       // The cached vote is irrelevant once the comment is gone.
       try {
         await app.db.setCommentVote(comment.id, 0);
@@ -1412,6 +1523,8 @@ class _CommentsPageState extends State<CommentsPage> {
     );
     if (action == null || !mounted) return;
     switch (action) {
+      case 'profile':
+        _openUser(comment.user);
       case 'share':
         await _shareComment(comment);
       case 'copy-link':
@@ -1435,439 +1548,246 @@ class _CommentsPageState extends State<CommentsPage> {
     }
   }
 
+  void _startReply(Comment comment) {
+    setState(() {
+      _replyTo = comment.id;
+      _replyToName = comment.user.handle;
+    });
+    _focus.requestFocus();
+  }
+
+  void _cancelReply() {
+    setState(() {
+      _replyTo = '';
+      _replyToName = '';
+    });
+  }
+
+  /// Follows the opening keyboard with the comment that is being answered,
+  /// which would otherwise end up behind it.
+  bool _onListResized(ScrollMetricsNotification notification) {
+    _scheduleThreadUpdate();
+    final height = notification.metrics.viewportDimension;
+    final shrunk = height < _viewportHeight;
+    _viewportHeight = height;
+    if (!shrunk || !_focus.hasFocus || _replyTo.isEmpty) return false;
+    final target = _findComment(_comments, _replyTo);
+    final row = target == null ? null : commentRowBox(target);
+    if (row == null) return false;
+    final top = revealOffsetOf(row);
+    final wanted = math.min(top, top + row.size.height - height);
+    if (wanted > _scroll.offset) _scroll.jumpTo(wanted);
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final focused = _threadStack.isNotEmpty;
-    final Widget page;
-    if (widget.embedded) {
-      page = Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (_) => widget.onInteract?.call(),
-        child: Column(
+    final app = context.watch<AppState>();
+    final composer = CommentComposer(
+      controller: _controller,
+      focusNode: _focus,
+      replyingTo: _replyTo.isEmpty
+          ? null
+          : _replyToName.isEmpty
+          ? 'comment'
+          : '@$_replyToName',
+      attachment: _attachment,
+      uploading: _uploadingAttachment,
+      picking: _pickingAttachment,
+      sending: _sending,
+      isLoggedIn: app.isLoggedIn,
+      onCancelReply: _cancelReply,
+      onPickAttachment: _pickAttachment,
+      onRemoveAttachment: _clearAttachment,
+      onSend: _send,
+    );
+    final list = _list(app.settings);
+    if (!widget.embedded) {
+      return Scaffold(
+        appBar: AppBar(title: Text('Comments (${widget.post.commentsCount})')),
+        body: Column(
           children: [
             Expanded(
-              child: NotificationListener<ScrollNotification>(
-                onNotification: (notification) {
-                  if (notification is ScrollStartNotification) {
-                    widget.onInteract?.call();
-                  }
-                  return false;
-                },
-                child: _body(),
-              ),
+              child: RefreshIndicator(onRefresh: _load, child: list),
             ),
-            _composer(),
+            composer,
           ],
         ),
-      );
-    } else {
-      page = Scaffold(
-        appBar: AppBar(
-          leading: focused
-              ? IconButton(
-                  tooltip: 'Back to all comments',
-                  icon: const Icon(Icons.arrow_back),
-                  onPressed: _exitFocusedThread,
-                )
-              : null,
-          title: Text(
-            focused ? 'Thread' : 'Comments (${widget.post.commentsCount})',
-          ),
-        ),
-        body: _content(),
-      );
-    }
-    return HorizontalSwipeDetector(
-      direction: SwipeDirection.right,
-      enabled: focused,
-      onSwipe: _exitFocusedThread,
-      child: PopScope(
-        canPop: !focused,
-        onPopInvokedWithResult: (didPop, result) {
-          if (!didPop && _threadStack.isNotEmpty) _exitFocusedThread();
-        },
-        child: page,
-      ),
-    );
-  }
-
-  Widget _focusedHeader() {
-    final theme = Theme.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(
-          bottom: BorderSide(color: theme.colorScheme.outlineVariant),
-        ),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: 'Back to all comments',
-            icon: const Icon(Icons.arrow_back, size: 20),
-            onPressed: _exitFocusedThread,
-          ),
-          Text(
-            'Thread',
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _content() {
-    return Column(
-      children: [
-        Expanded(child: _body()),
-        _composer(),
-      ],
-    );
-  }
-
-  Widget _composer() {
-    final app = context.watch<AppState>();
-    final attachment = _attachment;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (attachment != null) _attachmentPreview(attachment),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(4, 6, 8, 6),
-            child: Row(
-              children: [
-                IconButton(
-                  tooltip: 'Add photo, GIF or video',
-                  onPressed: _sending || _pickingAttachment
-                      ? null
-                      : _pickAttachment,
-                  icon: _pickingAttachment
-                      ? const SizedBox.square(
-                          dimension: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.image_outlined),
-                ),
-                Expanded(
-                  child: TextField(
-                    controller: _controller,
-                    focusNode: _focus,
-                    minLines: 1,
-                    maxLines: 4,
-                    decoration: InputDecoration(
-                      hintText: _replyTo.isEmpty
-                          ? 'Add a comment…'
-                          : 'Replying to ${_replyToName.isEmpty ? 'comment' : '@$_replyToName'}…',
-                      isDense: true,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
-                      ),
-                    ),
-                  ),
-                ),
-                IconButton.filled(
-                  onPressed: _sending ? null : _send,
-                  icon: _sending
-                      ? SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Theme.of(context).colorScheme.onPrimary,
-                          ),
-                        )
-                      : const Icon(Icons.send),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (!app.isLoggedIn)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Text(
-              'Browsing as guest — log in to post',
-              style: TextStyle(
-                fontSize: 11,
-                color: Theme.of(context).colorScheme.outline,
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _attachmentPreview(_CommentAttachment attachment) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 6, 8, 0),
-      child: Row(
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: SizedBox(
-              width: 56,
-              height: 56,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (attachment.isVideo)
-                    const ColoredBox(
-                      color: Colors.black,
-                      child: Center(
-                        child: Icon(
-                          Icons.play_circle_fill,
-                          color: Colors.white,
-                          size: 30,
-                        ),
-                      ),
-                    )
-                  else
-                    Image.file(
-                      File(attachment.file.path),
-                      fit: BoxFit.cover,
-                      cacheWidth: 168,
-                      errorBuilder: (_, _, _) => ColoredBox(
-                        color: theme.colorScheme.surfaceContainerHighest,
-                        child: Icon(
-                          Icons.broken_image_outlined,
-                          color: theme.colorScheme.outline,
-                        ),
-                      ),
-                    ),
-                  if (attachment.isGif)
-                    Positioned(
-                      left: 4,
-                      bottom: 4,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Colors.black54,
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 1,
-                          ),
-                          child: Text(
-                            'GIF',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 9,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  attachment.file.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  _uploadingAttachment
-                      ? 'Uploading…'
-                      : attachment.upload != null
-                      ? 'Ready to send'
-                      : '${attachment.kindLabel} · '
-                            '${_formatBytes(attachment.sizeBytes)}',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: theme.colorScheme.outline,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            tooltip: 'Remove attachment',
-            onPressed: _sending ? null : _clearAttachment,
-            icon: const Icon(Icons.close, size: 20),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// The comment row currently highlighted: the one just posted, or the one a
-  /// notification opened.
-  String? get _highlightCommentId => _postedId ?? _focusId;
-
-  Key? get _highlightKey => _postedId != null ? _postedKey : _focusKey;
-
-  Widget _body() {
-    if (_loading) {
-      final header = widget.header;
-      if (header == null) {
-        return const Center(child: CircularProgressIndicator());
-      }
-      return ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        children: [
-          header,
-          const SizedBox(
-            height: 180,
-            child: Center(child: CircularProgressIndicator()),
-          ),
-        ],
-      );
-    }
-    if (_error != null) {
-      final header = widget.header;
-      if (header == null) {
-        return ErrorState(message: _error!, onRetry: _load);
-      }
-      return ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        children: [
-          header,
-          SizedBox(
-            height: 200,
-            child: ErrorState(message: _error!, onRetry: _load),
-          ),
-        ],
-      );
-    }
-    if (_comments.isEmpty) {
-      final header = widget.header;
-      if (header == null) {
-        return const EmptyState(
-          message: 'No comments yet. Be the first!',
-          icon: Icons.mode_comment_outlined,
-        );
-      }
-      return ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        children: [
-          header,
-          const SizedBox(
-            height: 180,
-            child: EmptyState(
-              message: 'No comments yet. Be the first!',
-              icon: Icons.mode_comment_outlined,
-            ),
-          ),
-        ],
-      );
-    }
-
-    final tiles = <Widget>[];
-    final hideOffensive = context.select<AppState, bool>(
-      (app) => app.settings.hideOffensiveComments,
-    );
-    final nestSubReplies = context.select<AppState, bool>(
-      (app) => app.settings.nestSubReplies,
-    );
-    final focused = _focusedNode(nestSubReplies);
-    if (focused != null) {
-      tiles.add(_threadTile(focused, hideOffensive: hideOffensive));
-    } else {
-      final header = widget.header;
-      if (header != null) tiles.add(header);
-      if (_threadStack.isNotEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || _threadStack.isEmpty) return;
-          setState(_pruneThreadStack);
-          _notifyThreadFocusChanged();
-        });
-      }
-      for (final c in _comments) {
-        tiles.add(
-          _threadTile(
-            buildCommentTree(
-              c,
-              nestSubReplies: nestSubReplies,
-              replyTargets: _replyTargets,
-            ),
-            hideOffensive: hideOffensive,
-          ),
-        );
-      }
-      if (_next != null) {
-        tiles.add(
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Center(
-              child: _loadingMore
-                  ? const SizedBox(
-                      height: 20,
-                      width: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : TextButton(
-                      onPressed: _loadMoreComments,
-                      child: const Text('Load more comments'),
-                    ),
-            ),
-          ),
-        );
-      }
-    }
-    final list = ListView(
-      controller: _scroll,
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      children: tiles,
-    );
-    if (focused != null && widget.embedded) {
-      return Column(
-        children: [
-          _focusedHeader(),
-          Expanded(child: list),
-        ],
       );
     }
     // Pull-to-refresh would fight the viewer's swipe-down gesture, so the
     // embedded thread leaves refreshing to reopening the post.
-    if (widget.embedded) return list;
-    return RefreshIndicator(onRefresh: _load, child: list);
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => widget.onInteract?.call(),
+      child: Column(
+        children: [
+          Expanded(
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                if (notification is ScrollStartNotification) {
+                  widget.onInteract?.call();
+                }
+                return false;
+              },
+              child: list,
+            ),
+          ),
+          composer,
+        ],
+      ),
+    );
   }
 
-  Widget _threadTile(CommentTreeNode node, {required bool hideOffensive}) {
+  Widget _list(SettingsStore settings) {
+    // Every rebuild can move threads around: a toggle, new replies, a deleted
+    // comment.
+    _scheduleThreadUpdate();
+    final header = widget.header;
+    return Stack(
+      children: [
+        NotificationListener<ScrollMetricsNotification>(
+          onNotification: _onListResized,
+          child: CustomScrollView(
+            controller: _scroll,
+            // Only refines how the surrounding configuration scrolls.
+            physics: const SettledScrollPhysics(),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            slivers: [
+              const SliverToBoxAdapter(child: SizedBox(height: 8)),
+              if (header != null) SliverToBoxAdapter(child: header),
+              ..._content(settings),
+            ],
+          ),
+        ),
+        Positioned(
+          right: 12,
+          bottom: 12,
+          child: ListenableBuilder(
+            listenable: Listenable.merge([_currentThread, _focus]),
+            builder: (context, _) {
+              final thread = _currentThread.value;
+              final hasNext =
+                  _next != null ||
+                  _comments.isNotEmpty && !identical(thread, _comments.last);
+              return ThreadControls(
+                visible: thread != null && !_focus.hasFocus,
+                onCollapse: _collapseCurrentThread,
+                onNext: hasNext ? _scrollToNextThread : null,
+                onPrevious: _scrollToPreviousThread,
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The slivers below the header: the comments, or what stands in for them.
+  List<Widget> _content(SettingsStore settings) {
+    final Widget? placeholder;
+    if (_loading) {
+      placeholder = const Center(child: CircularProgressIndicator());
+    } else if (_error != null) {
+      placeholder = ErrorState(message: _error!, onRetry: _load);
+    } else if (_comments.isEmpty) {
+      placeholder = const EmptyState(
+        message: 'No comments yet. Be the first!',
+        icon: Icons.mode_comment_outlined,
+      );
+    } else {
+      placeholder = null;
+    }
+    if (placeholder != null) {
+      return [SliverFillRemaining(hasScrollBody: false, child: placeholder)];
+    }
+    return [
+      if (_comments.length > 1)
+        SliverToBoxAdapter(
+          child: CollapseAllBar(
+            allCollapsed: _allCollapsed,
+            onChanged: _setAllCollapsed,
+          ),
+        ),
+      SliverScrollAnchor(
+        key: _anchorKey,
+        sliver: SliverList.builder(
+          itemCount: _comments.length,
+          findChildIndexCallback: (key) {
+            final index = key is CommentThreadKey
+                ? _comments.indexWhere((c) => identical(c, key.value))
+                : -1;
+            return index < 0 ? null : index;
+          },
+          // A thread kept alive off screen would report the position it had
+          // when it left.
+          addAutomaticKeepAlives: false,
+          itemBuilder: (context, index) => _thread(
+            _comments[index],
+            hideOffensive: settings.hideOffensiveComments,
+          ),
+        ),
+      ),
+      if (_next != null) SliverToBoxAdapter(child: _moreCommentsFooter()),
+      // Lets the last row be scrolled clear of the floating thread controls.
+      const SliverToBoxAdapter(child: SizedBox(height: 72)),
+    ];
+  }
+
+  Widget _thread(Comment comment, {required bool hideOffensive}) {
     return CommentThread(
-      node: node,
-      depth: 0,
+      key: CommentThreadKey(comment),
+      node: _treeOf(comment),
       hideOffensive: hideOffensive,
-      highlightCommentId: _highlightCommentId,
-      highlightKey: _highlightKey,
+      highlight: _highlight,
+      motion: _motion,
       onOpenUser: _openUser,
-      onToggleReplies: _toggleReplies,
+      onToggle: _toggleComment,
+      onCollapse: (node) => _setCollapsed(node.comment, true),
       onVote: _vote,
-      onReply: (comment) {
-        setState(() {
-          _replyTo = comment.id;
-          _replyToName = comment.user.handle;
-        });
-        _focus.requestFocus();
-      },
-      onLoadReplies: (node, more) => _loadReplies(node.thread, more: more),
+      onReply: _startReply,
+      onLoadReplies: () => _loadReplies(comment, more: comment.repliesLoaded),
       onShowActions: _showCommentActions,
       onRevealOffensive: (comment) =>
           setState(() => comment.offensiveRevealed = true),
-      onContinueThread: _openFocusedThread,
+    );
+  }
+
+  Widget _moreCommentsFooter() {
+    if (_loadingMore) {
+      return const SizedBox(
+        height: 56,
+        child: Center(
+          child: SizedBox.square(
+            dimension: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
+    }
+    return Column(
+      children: [
+        if (_loadMoreFailed)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              'Could not load more comments',
+              style: TextStyle(
+                fontSize: 13,
+                color: Theme.of(context).colorScheme.outline,
+              ),
+            ),
+          ),
+        SizedBox(
+          height: 56,
+          child: Center(
+            child: TextButton(
+              onPressed: _loadMoreComments,
+              child: const Text('Load more comments'),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1878,36 +1798,4 @@ class _CommentsPageState extends State<CommentsPage> {
   }
 }
 
-/// The single image/GIF/video staged in the comment composer.
-class _CommentAttachment {
-  _CommentAttachment({
-    required this.file,
-    required this.sizeBytes,
-    required this.isVideo,
-  });
-
-  final XFile file;
-  final int sizeBytes;
-  final bool isVideo;
-
-  /// Set once the media service has accepted the file, so retrying a failed
-  /// comment post does not upload it again.
-  CommentMediaUpload? upload;
-
-  bool get isGif => p.extension(file.path).toLowerCase() == '.gif';
-
-  String get kindLabel => isVideo
-      ? 'Video'
-      : isGif
-      ? 'GIF'
-      : 'Image';
-}
-
 enum _AttachmentChoice { imageGallery, videoGallery, imageCamera, videoCamera }
-
-String _formatBytes(int bytes) {
-  if (bytes >= 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-  return '${(bytes / 1024).ceil()} KB';
-}

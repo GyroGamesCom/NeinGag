@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:neingag/models/models.dart';
 
 import '../widgets.dart';
+import 'thread_layout.dart';
 
 /// Placeholder for a comment 9GAG marked as offensive while the account's
 /// Hide offensive comments setting is on. Tapping reveals that one comment
@@ -22,16 +23,24 @@ class OffensiveCommentTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: onReveal,
+    final muted = TextStyle(fontSize: 12, color: theme.colorScheme.outline);
+    return InkWell(
+      onTap: onReveal,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          0,
+          ThreadLayout.rowPadding,
+          ThreadLayout.edge,
+          ThreadLayout.rowPadding + 4,
+        ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            AppAvatar(user: comment.user, radius: depth == 0 ? 15 : 12),
-            const SizedBox(width: 8),
+            AppAvatar(
+              user: comment.user,
+              radius: ThreadLayout.avatarRadius(depth),
+            ),
+            const SizedBox(width: ThreadLayout.avatarGap),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -41,21 +50,16 @@ class OffensiveCommentTile extends StatelessWidget {
                       Flexible(
                         child: Text(
                           comment.user.handle,
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontWeight: FontWeight.w600,
-                            fontSize: depth == 0 ? 12 : 11,
+                            fontSize: 13,
                           ),
                         ),
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        comment.timeAgo,
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: theme.colorScheme.outline,
-                        ),
-                      ),
+                      Text(comment.timeAgo, style: muted),
                     ],
                   ),
                   const SizedBox(height: 4),
@@ -70,16 +74,13 @@ class OffensiveCommentTile extends StatelessWidget {
                       Expanded(
                         child: Text(
                           'Offensive comment hidden',
-                          style: TextStyle(
-                            fontSize: depth == 0 ? 13 : 12,
-                            color: theme.colorScheme.outline,
-                          ),
+                          style: muted.copyWith(fontSize: 13),
                         ),
                       ),
                       Text(
                         'Show',
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 13,
                           fontWeight: FontWeight.w600,
                           color: theme.colorScheme.primary,
                         ),

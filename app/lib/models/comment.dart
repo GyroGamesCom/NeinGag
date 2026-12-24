@@ -77,6 +77,15 @@ class Comment {
   final List<Comment> replies = [];
   bool repliesLoaded = false;
   bool loadingReplies = false;
+
+  /// Set once the last page of replies was fetched. 9GAG's [childrenTotal]
+  /// also counts removed and hidden replies, so it can stay above the number
+  /// of replies there are to load.
+  bool repliesExhausted = false;
+
+  /// Whether the reader folded this comment and everything below it into a
+  /// single row. Descendants keep their own value, so opening it again brings
+  /// the branch back the way it was.
   bool collapsed = false;
 
   /// Whether the user follows this comment's thread. Refreshed from
