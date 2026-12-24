@@ -14,6 +14,45 @@ All notable changes to NeinGag are documented here. This project follows
   videos, text and poll posts are hidden; playback stays muted and shown posts
   are not recorded in the seen history. The preference persists and is also in
   Settings → Feed.
+- Swiping back from a post follows the finger: dragging right anywhere in the
+  viewer slides it away over the feed, a fullscreen photo or video can be
+  dragged down to dismiss it, and either gesture can be taken back before
+  letting go. The media, split and comments stages move with the drag as well.
+  Pictures and videos attached to comments close the same way.
+- Floating thread controls: while the start of a long thread is scrolled away,
+  buttons collapse the thread or jump to the next (hold: previous) comment.
+  “Collapse all” / “Expand all” sits at the top of the comments.
+- A reply can be cancelled in the comment composer, holding a comment opens its
+  actions, and the actions include “View profile”.
+- Holding a picture in the feed opens the post menu, and tapping a post's title
+  opens the post.
+
+### Changed
+
+- Comment threads are one continuous tree at any depth with capped indentation;
+  the “Continue this thread” sub-screens are gone. Tapping a comment folds it
+  with all of its replies into one row, tapping a guide line folds the comment
+  it belongs to, and folding a branch whose start is scrolled away lands on it.
+- Photos and videos zoom in place: they open fully visible instead of at 1.3×,
+  double-tap zooms into the tapped spot and back out, and pinching always works.
+  “Double-tap for fullscreen” in Settings is now “Double-tap to zoom”.
+- Tapping fullscreen media shows or hides the title and back button together.
+  “Fullscreen overlay” in Settings decides whether they start out visible.
+- A single tap in the feed opens the post immediately. Double-tap in the feed is
+  gone; videos play and pause with their buttons.
+- Feed cards reserve the height of their media up front and pictures load ahead
+  of the screen, so the feed no longer jumps while scrolling. Further comments
+  load automatically near the end of the list.
+- Feed videos start, and posts count as seen, only after staying in view for a
+  moment, so a fling no longer triggers either for everything it passes.
+- Blocking a user from a post asks for confirmation.
+
+### Fixed
+
+- Restoring a deep scroll position no longer stops short of where the feed was
+  left.
+- A failed vote in saved, search and profile lists is taken back.
+- Messages in the feed replace each other instead of queueing up.
 
 ## [1.4.0] - 2026-12-16
 
