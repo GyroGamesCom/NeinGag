@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,15 +7,13 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
-import '../core/image_cache.dart';
 import '../core/media_download.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
-import 'fullscreen_media_page.dart';
 import 'media_player.dart';
-import 'multi_tap_detector.dart';
 import 'page_routes.dart';
 import 'post_card/actions_row.dart';
+import 'post_card/feed_poster.dart';
 import 'post_detail_page.dart';
 import 'post_media_hero.dart';
 import 'poll_view.dart';
@@ -38,7 +35,7 @@ class PostCard extends StatefulWidget {
   final Post post;
 
   /// The list this card belongs to, used to open the next post when swiping
-  /// left in the fullscreen viewer.
+  /// left in the post viewer.
   final List<Post>? siblings;
   final Future<void> Function(Post post, int score)? onVote;
   final VoidCallback? onBlocked;
@@ -53,6 +50,25 @@ class PostCard extends StatefulWidget {
 }
 
 class _PostCardState extends State<PostCard> {
+  /// Shape of a video card when neither the video nor its poster says.
+  static const _unknownVideoAspectRatio = 4 / 3;
+
+  /// Height of the seek bar and buttons at the bottom of [GagVideoPlayer].
+  static const _videoControlsHeight = 64.0;
+
+  /// Share of a card, or of the screen, that has to be visible for the post to
+  /// be looked at.
+  static const _lookedAtShare = 0.55;
+
+  /// How long a post has to stay on screen before it counts as looked at.
+  /// Visibility is sampled often so videos react quickly; without this pause a
+  /// fling would start every video, and mark every post as seen, on its way.
+  static const _dwell = Duration(milliseconds: 200);
+
+  /// The card whose video the user picked by playing or opening it. While that
+  /// video is on screen, its neighbours must not autoplay and cut it off.
+  static _PostCardState? _pickedVideo;
+
   final _videoKey = GlobalKey<GagVideoPlayerState>();
 
   /// Unique to this card instance so the same post appearing in another feed
@@ -69,105 +85,169 @@ class _PostCardState extends State<PostCard> {
   bool _inlineVideoStarted = false;
   bool _inlineVideoVisible = false;
   bool _routeOpen = false;
-  bool _autoStartScheduled = false;
+
+  /// Whether nothing (viewer, menu, dialog) covers the page this card is on.
+  /// Swiping a viewer away paints the feed underneath it long before the user
+  /// has decided to go back, so being painted alone must not start a video.
+  bool _onTop = true;
+
+  /// The video came into view underneath a page that is being swiped away.
+  bool _peeking = false;
+
+  /// The video came into view and has not been started for it yet.
+  bool _autoplayPending = false;
+  Timer? _autoplayTimer;
+  Timer? _seenTimer;
 
   Post get post => widget.post;
 
   @override
   void initState() {
     super.initState();
-    context.read<AppState>().db.isLocalSaved(post.id).then((v) {
-      if (mounted) setState(() => _saved = v);
+    _loadSaved();
+  }
+
+  @override
+  void didUpdateWidget(PostCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.id == post.id) return;
+    // Lists without keyed cards (saved, search, profile) hand this state the
+    // next post when the one it belonged to is removed.
+    _saved = false;
+    _seenReported = false;
+    _seenTimer?.cancel();
+    _seenTimer = null;
+    _inlineVideoStarted = false;
+    _autoplayPending = _inlineVideoVisible;
+    _loadSaved();
+  }
+
+  @override
+  void dispose() {
+    _autoplayTimer?.cancel();
+    _seenTimer?.cancel();
+    if (_pickedVideo == this) _pickedVideo = null;
+    super.dispose();
+  }
+
+  void _loadSaved() {
+    final id = post.id;
+    context.read<AppState>().db.isLocalSaved(id).then((saved) {
+      if (mounted && post.id == id) setState(() => _saved = saved);
     });
   }
 
+  /// Shows [message] right away instead of queueing it behind older ones.
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _vote(int score) async {
-    final handler = widget.onVote;
     try {
-      if (handler != null) {
-        await handler(post, score);
-      } else {
-        final app = context.read<AppState>();
-        final previous = post.voteState;
-        if (previous == score) {
-          post.voteState = 0;
-          if (score == 1) post.upVotes--;
-          if (score == -1) post.downVotes--;
-          score = 0;
-        } else {
-          if (previous == 1) post.upVotes--;
-          if (previous == -1) post.downVotes--;
-          post.voteState = score;
-          if (score == 1) post.upVotes++;
-          if (score == -1) post.downVotes++;
-        }
-        setState(() {});
-        await app.api.vote(post.id, score, feedId: post.feedId);
-        await app.recordPostVote(post.id, score);
-      }
-      if (mounted) setState(() {});
+      await (widget.onVote ?? _voteWithoutFeed)(post, score);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Vote failed: $e')));
-        setState(() {});
-      }
+      _toast('Vote failed: $e');
     }
+    if (mounted) setState(() {});
+  }
+
+  /// Votes from lists that have no feed controller (saved, search, profile).
+  Future<void> _voteWithoutFeed(Post post, int score) async {
+    final app = context.read<AppState>();
+    final previous = post.voteState;
+    final previousUp = post.upVotes;
+    final previousDown = post.downVotes;
+    if (previous == score) {
+      post.voteState = 0;
+      if (score == 1) post.upVotes--;
+      if (score == -1) post.downVotes--;
+      score = 0;
+    } else {
+      if (previous == 1) post.upVotes--;
+      if (previous == -1) post.downVotes--;
+      post.voteState = score;
+      if (score == 1) post.upVotes++;
+      if (score == -1) post.downVotes++;
+    }
+    setState(() {});
+    try {
+      await app.api.vote(post.id, score, feedId: post.feedId);
+    } catch (_) {
+      post.voteState = previous;
+      post.upVotes = previousUp;
+      post.downVotes = previousDown;
+      rethrow;
+    }
+    await app.recordPostVote(post.id, score);
   }
 
   Future<void> _toggleSave() async {
+    HapticFeedback.lightImpact();
     final app = context.read<AppState>();
     final next = !_saved;
-    await app.savePost(post, next);
-    if (mounted) setState(() => _saved = next);
+    // Saving also waits for the server, so flip the bookmark up front.
+    setState(() => _saved = next);
+    try {
+      await app.savePost(post, next);
+    } catch (e) {
+      if (mounted) setState(() => _saved = !next);
+      _toast('Could not ${next ? 'save' : 'remove'} post: $e');
+    }
   }
 
   Future<void> _copyLink() async {
     await Clipboard.setData(ClipboardData(text: post.link));
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Link copied')));
-    }
+    _toast('Link copied');
   }
 
   Future<void> _download() async {
     final mediaUrl = post.videoUrl ?? post.imageUrl;
     if (mediaUrl == null || mediaUrl.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('No media to download')));
+      _toast('No media to download');
       return;
     }
+    _toast('Downloading…');
     try {
-      final isVideo = post.videoUrl != null && post.videoUrl!.isNotEmpty;
-      await saveMediaToGallery(url: mediaUrl, name: post.id, isVideo: isVideo);
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Saved to gallery')));
-      }
+      await saveMediaToGallery(
+        url: mediaUrl,
+        name: post.id,
+        isVideo: post.hasVideo,
+      );
+      _toast('Saved to gallery');
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Download failed: $e')));
-      }
+      _toast('Download failed: $e');
     }
   }
 
+  bool get _canBlock => (post.creator?.accountId ?? '').isNotEmpty;
+
   Future<void> _block() async {
     final app = context.read<AppState>();
+    final messenger = ScaffoldMessenger.of(context);
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: post.isAnonymous
+          ? 'Block this user?'
+          : 'Block @${post.creator?.handle}?',
+      message: 'You will no longer see their posts and comments.',
+      confirmLabel: 'Block',
+    );
+    if (!confirmed || !mounted) return;
     await app.blockUser(post);
     widget.onBlocked?.call();
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('User blocked')));
-    }
+    // The feed usually drops this card now, so do not depend on it.
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('User blocked')));
   }
 
   Future<void> _deletePost() async {
     final app = context.read<AppState>();
     if (!app.isLoggedIn) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Log in to delete posts')));
+      _toast('Log in to delete posts');
       return;
     }
     final confirmed = await confirmDestructiveAction(
@@ -207,93 +287,114 @@ class _PostCardState extends State<PostCard> {
         .push(MaterialPageRoute<void>(builder: (_) => TagFeedPage(tag: tag)));
   }
 
-  void _onVideoVisibility(VisibilityInfo info) {
-    if (!post.hasVideo) return;
-    final visible = info.visibleFraction >= 0.55;
-    if (visible == _inlineVideoVisible) return;
-    _inlineVideoVisible = visible;
-
-    // The fullscreen viewer shares this player's controller, so the feed
-    // being covered by its route must not stop playback. The player is handed
-    // over as-is and keeps running underneath the viewer.
-    if (_routeOpen) return;
-
-    if (!visible) {
-      _videoKey.currentState?.pause();
-      return;
-    }
-
-    final app = context.read<AppState>();
-    if (!app.feedCanAutoplay) return;
-
-    if (!_inlineVideoStarted) {
-      setState(() => _inlineVideoStarted = true);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _inlineVideoVisible && !_routeOpen) {
-          _videoKey.currentState?.play();
-        }
-      });
-    } else {
-      _videoKey.currentState?.play();
-    }
+  /// Whether enough of a card or video is on screen to be looked at. One that
+  /// is taller than the screen can never show most of itself, so filling most
+  /// of the screen counts as well.
+  bool _isOnScreen(VisibilityInfo info) {
+    if (!mounted) return false;
+    if (info.visibleFraction >= _lookedAtShare) return true;
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    return info.visibleBounds.height >= screenHeight * _lookedAtShare;
   }
 
-  void _scheduleAutoStart() {
-    if (_autoStartScheduled) return;
-    _autoStartScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _autoStartScheduled = false;
-      if (!mounted ||
-          _inlineVideoStarted ||
-          !_inlineVideoVisible ||
-          _routeOpen) {
+  void _onCardVisibility(VisibilityInfo info) {
+    if (_seenReported) return;
+    if (!_isOnScreen(info)) {
+      _seenTimer?.cancel();
+      _seenTimer = null;
+      return;
+    }
+    _seenTimer ??= Timer(_dwell, () {
+      _seenReported = true;
+      unawaited(context.read<AppState>().recordSeen(post));
+    });
+  }
+
+  void _onVideoVisibility(VisibilityInfo info) {
+    if (!post.hasVideo) return;
+    final visible = _isOnScreen(info);
+    if (visible == _inlineVideoVisible) return;
+    _inlineVideoVisible = visible;
+    _autoplayPending = visible;
+
+    // The post viewer shares this player's controller, so the feed being
+    // covered by its route must not stop playback. The player is handed over
+    // as-is and keeps running underneath the viewer.
+    if (_routeOpen) return;
+
+    if (visible) {
+      _peeking = !_onTop;
+      // build() starts the video as soon as autoplay is allowed.
+      setState(() {});
+      return;
+    }
+    _autoplayTimer?.cancel();
+    _autoplayTimer = null;
+    if (_pickedVideo == this) _pickedVideo = null;
+    // The swipe was cancelled. This card never started its video, but the
+    // viewer may have moved on to the same post and be playing it.
+    if (_peeking) return;
+    _videoKey.currentState?.pause();
+  }
+
+  void _scheduleAutoplay() {
+    _autoplayTimer ??= Timer(_dwell, () {
+      _autoplayTimer = null;
+      // Whatever got in the way rebuilds the card once it is gone, which
+      // schedules the video again if it is still waiting.
+      if (!_autoplayPending || !_onTop || _routeOpen) return;
+      if (!context.read<AppState>().feedCanAutoplay) return;
+      final picked = _pickedVideo;
+      if (picked != null && picked != this && picked._inlineVideoVisible) {
+        _scheduleAutoplay();
         return;
       }
-      final app = context.read<AppState>();
-      if (!app.feedCanAutoplay) return;
-      setState(() => _inlineVideoStarted = true);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _inlineVideoVisible && !_routeOpen) {
-          _videoKey.currentState?.play();
-        }
-      });
+      _startInlineVideo();
+    });
+  }
+
+  void _startInlineVideo() {
+    _autoplayPending = false;
+    if (_inlineVideoStarted) {
+      _videoKey.currentState?.play();
+      return;
+    }
+    setState(() => _inlineVideoStarted = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _inlineVideoVisible && !_routeOpen) {
+        _videoKey.currentState?.play();
+      }
     });
   }
 
   void _playInline() {
+    HapticFeedback.lightImpact();
     final app = context.read<AppState>();
-    if (post.hasVideo && app.settings.autoplayVideos) {
-      app.unlockVideoAutoplay();
-    }
+    if (app.settings.autoplayVideos) app.unlockVideoAutoplay();
+    _pickedVideo = this;
     _inlineVideoVisible = true;
-    setState(() => _inlineVideoStarted = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _videoKey.currentState?.play();
-    });
+    _startInlineVideo();
   }
 
-  void _toggleInlineVideo() {
-    if (!_inlineVideoStarted) {
-      _playInline();
-      return;
-    }
-    final player = _videoKey.currentState;
-    if (player == null) {
-      _playInline();
-      return;
-    }
-    if (player.isPlaying) {
-      player.pause();
+  /// Opens the post from its title: the media when the card shows any,
+  /// otherwise straight to the comments.
+  void _openPost() {
+    final covered = post.nsfw && context.read<AppState>().settings.safeBrowsing;
+    if ((post.hasImage || post.hasVideo) && !covered) {
+      _openDetail();
     } else {
-      player.play();
+      _openComments();
     }
   }
 
   Future<void> _openDetail() async {
+    // A quick second tap must not stack another viewer on top of the first.
+    if (_routeOpen) return;
     final app = context.read<AppState>();
     if (post.hasVideo && app.settings.autoplayVideos) {
       app.unlockVideoAutoplay();
     }
+    if (post.hasVideo) _pickedVideo = this;
     _routeOpen = true;
     // Do not pause here: the viewer attaches to this player's live controller,
     // so the video keeps running frame-for-frame while the route changes.
@@ -329,47 +430,13 @@ class _PostCardState extends State<PostCard> {
     }
   }
 
-  Future<void> _openFullscreen() async {
-    final app = context.read<AppState>();
-    if (post.hasVideo && app.settings.autoplayVideos) {
-      app.unlockVideoAutoplay();
-    }
-    _routeOpen = true;
-    final player = _videoKey.currentState;
-    final wasPlaying = player?.isPlaying ?? false;
-    var position = player?.position ?? Duration.zero;
-    player?.pause();
-
-    final mediaPosts = fullscreenMediaPosts(widget.siblings ?? <Post>[post]);
-    if (!mediaPosts.any((p) => p.id == post.id)) {
-      mediaPosts.insert(0, post);
-    }
-    final index = mediaPosts.indexWhere((p) => p.id == post.id);
-
-    await Navigator.of(context).push(
-      InstantPageRoute<void>(
-        builder: (_) => FullscreenMediaPage(
-          posts: mediaPosts,
-          initialIndex: index < 0 ? 0 : index,
-          showOverlay: app.settings.fullscreenOverlay,
-          initialVideoPosition: position,
-          onPositionChanged: post.hasVideo ? (value) => position = value : null,
-        ),
-      ),
-    );
-    if (!mounted) return;
-    setState(() => _routeOpen = false);
-    if (!_inlineVideoVisible || !post.hasVideo) return;
-    // The fullscreen viewer used the same live controller, so playback only
-    // needs to continue where it stopped; no seek back is required.
-    if (wasPlaying) await _videoKey.currentState?.play();
-  }
-
   Future<void> _openComments() async {
+    if (_routeOpen) return;
     final app = context.read<AppState>();
     if (post.hasVideo && app.settings.autoplayVideos) {
       app.unlockVideoAutoplay();
     }
+    if (post.hasVideo) _pickedVideo = this;
     _routeOpen = true;
     // The viewer stays mounted on the same controller, so opening the comments
     // stage is just a layout change: no seek or reload. The viewer pauses a
@@ -404,14 +471,15 @@ class _PostCardState extends State<PostCard> {
 
   @override
   Widget build(BuildContext context) {
-    final autoplayEnabled = context.select<AppState, bool>(
-      (app) => app.settings.autoplayVideos,
+    final canAutoplay = context.select<AppState, bool>(
+      (app) => app.feedCanAutoplay,
     );
-    final autoplayUnlocked = context.select<AppState, bool>(
-      (app) => app.videoAutoplayUnlocked,
-    );
-    if (post.hasVideo && autoplayEnabled && autoplayUnlocked) {
-      _scheduleAutoStart();
+    if (post.hasVideo) {
+      _onTop = ModalRoute.isCurrentOf(context) ?? true;
+      if (_onTop) _peeking = false;
+      if (_autoplayPending && canAutoplay && _onTop && !_routeOpen) {
+        _scheduleAutoplay();
+      }
     }
     final actionsVersion = context.select<AppState, int>(
       (app) => app.settings.actionConfigVersion,
@@ -426,19 +494,23 @@ class _PostCardState extends State<PostCard> {
         children: [
           _header(theme),
           if (post.title.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
-              child: Text(
-                post.title,
-                style: const TextStyle(
-                  fontSize: 16.5,
-                  fontWeight: FontWeight.w700,
-                  height: 1.3,
-                  letterSpacing: -0.2,
+            InkWell(
+              onTap: _openPost,
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+                child: Text(
+                  post.title,
+                  style: const TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1.3,
+                    letterSpacing: -0.2,
+                  ),
                 ),
               ),
             ),
-          _media(theme),
+          _media(),
           if (post.isPoll) PollView(post: post),
           if (post.tags.isNotEmpty)
             Padding(
@@ -459,19 +531,12 @@ class _PostCardState extends State<PostCard> {
     if (!widget.trackSeen) return card;
     return VisibilityDetector(
       key: _seenVisibilityKey,
-      onVisibilityChanged: (info) {
-        if (!_seenReported && info.visibleFraction > 0.55) {
-          _seenReported = true;
-          unawaited(context.read<AppState>().recordSeen(post));
-        }
-      },
+      onVisibilityChanged: _onCardVisibility,
       child: card,
     );
   }
 
   Widget _header(ThemeData theme) {
-    final app = context.read<AppState>();
-    final canDelete = app.isLoggedIn && post.isOwnedBy(app.user);
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 12, 4, 0),
       child: Row(
@@ -532,67 +597,82 @@ class _PostCardState extends State<PostCard> {
           ),
           PopupMenuButton<String>(
             icon: Icon(Icons.more_horiz, color: theme.colorScheme.outline),
-            onSelected: (value) async {
-              switch (value) {
-                case 'save':
-                  await _toggleSave();
-                case 'copy':
-                  await _copyLink();
-                case 'download':
-                  await _download();
-                case 'block':
-                  await _block();
-                case 'browser':
-                  await launchUrl(
-                    Uri.parse(post.link),
-                    mode: LaunchMode.externalApplication,
-                  );
-                case 'delete':
-                  await _deletePost();
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                value: 'save',
-                child: Text(_saved ? 'Remove from saved' : 'Save post'),
-              ),
-              const PopupMenuItem(value: 'copy', child: Text('Copy link')),
-              const PopupMenuItem(
-                value: 'download',
-                child: Text('Download media'),
-              ),
-              const PopupMenuItem(value: 'block', child: Text('Block user')),
-              const PopupMenuItem(
-                value: 'browser',
-                child: Text('Open in browser'),
-              ),
-              if (canDelete) ...[
-                const PopupMenuDivider(),
-                PopupMenuItem(
-                  value: 'delete',
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.delete_outline,
-                        size: 18,
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        'Delete post',
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
+            onSelected: _onMenuSelected,
+            itemBuilder: _menuItems,
           ),
         ],
       ),
     );
+  }
+
+  /// The post menu, shared by the "..." button and a long press on the media.
+  List<PopupMenuEntry<String>> _menuItems(BuildContext context) {
+    final app = context.read<AppState>();
+    final canDelete = app.isLoggedIn && post.isOwnedBy(app.user);
+    final danger = Theme.of(context).colorScheme.error;
+    return [
+      PopupMenuItem(
+        value: 'save',
+        child: Text(_saved ? 'Remove from saved' : 'Save post'),
+      ),
+      const PopupMenuItem(value: 'copy', child: Text('Copy link')),
+      const PopupMenuItem(value: 'download', child: Text('Download media')),
+      if (_canBlock)
+        const PopupMenuItem(value: 'block', child: Text('Block user')),
+      const PopupMenuItem(value: 'browser', child: Text('Open in browser')),
+      if (canDelete) ...[
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'delete',
+          child: Row(
+            children: [
+              Icon(Icons.delete_outline, size: 18, color: danger),
+              const SizedBox(width: 10),
+              Text('Delete post', style: TextStyle(color: danger)),
+            ],
+          ),
+        ),
+      ],
+    ];
+  }
+
+  Future<void> _onMenuSelected(String value) async {
+    switch (value) {
+      case 'save':
+        // The bookmark button may be off screen or turned off in Settings.
+        _toast(_saved ? 'Removed from saved' : 'Post saved');
+        await _toggleSave();
+      case 'copy':
+        await _copyLink();
+      case 'download':
+        await _download();
+      case 'block':
+        await _block();
+      case 'browser':
+        await launchUrl(
+          Uri.parse(post.link),
+          mode: LaunchMode.externalApplication,
+        );
+      case 'delete':
+        await _deletePost();
+    }
+  }
+
+  /// Opens the post menu under the finger, because the "..." button of a tall
+  /// post is often scrolled away.
+  Future<void> _openQuickActions(LongPressStartDetails details) async {
+    HapticFeedback.mediumImpact();
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final value = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        overlay.globalToLocal(details.globalPosition) & Size.zero,
+        Offset.zero & overlay.size,
+      ),
+      items: _menuItems(context),
+    );
+    if (value != null && mounted) await _onMenuSelected(value);
   }
 
   Future<void> _turnOffSafeBrowsing() async {
@@ -600,17 +680,11 @@ class _PostCardState extends State<PostCard> {
     try {
       await app.setSafeBrowsing(false);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text('Could not turn off safe browsing: $e')),
-          );
-      }
+      _toast('Could not turn off safe browsing: $e');
     }
   }
 
-  Widget _media(ThemeData theme) {
+  Widget _media() {
     final safeBrowsing = context.select<AppState, bool>(
       (app) => app.settings.safeBrowsing,
     );
@@ -626,84 +700,107 @@ class _PostCardState extends State<PostCard> {
         child: SensitivePostCover(onTurnOff: _turnOffSafeBrowsing),
       );
     }
-    final image = post.imageUrl;
-    final video = post.videoUrl;
-    if (image == null && video == null) return const SizedBox.shrink();
-    final doubleTapEnabled = context
-        .read<AppState>()
-        .settings
-        .doubleTapFullscreen;
+    if (post.hasVideo) return _video(videoSound, soundLockedOff);
+    if (!post.hasImage) return const SizedBox.shrink();
+    return PostMediaHero(
+      tag: _mediaHeroTag,
+      post: post,
+      child: GestureDetector(
+        onTap: _openDetail,
+        onLongPressStart: _openQuickActions,
+        child: FeedPoster(
+          imageUrl: post.imageUrl,
+          aspectRatio: post.imageAspectRatio,
+        ),
+      ),
+    );
+  }
 
-    if (video != null) {
-      return VisibilityDetector(
-        key: _videoVisibilityKey,
-        onVisibilityChanged: _onVideoVisibility,
-        child: MultiTapDetector(
-          onTap: _openDetail,
-          onDoubleTap: _toggleInlineVideo,
-          child: _inlineVideoStarted
-              ? AspectRatio(
-                  aspectRatio: post.videoAspectRatio ?? 4 / 3,
-                  child: GagVideoPlayer(
-                    key: _videoKey,
-                    url: video,
-                    autoPlay: false,
-                    soundEnabled: videoSound,
-                    onToggleSound: soundLockedOff
-                        ? null
-                        : () {
-                            final app = context.read<AppState>();
-                            app.setVideoSound(!app.settings.videoSound);
-                          },
-                    showControls: true,
-                    fallbackImageUrl: image,
-                    feedMode: true,
-                    interceptTaps: false,
+  /// The inline video. It keeps one shape whether the poster or the player is
+  /// showing, so starting it never moves the feed.
+  Widget _video(bool sound, bool soundLockedOff) {
+    final ratio =
+        post.videoAspectRatio ??
+        post.imageAspectRatio ??
+        _unknownVideoAspectRatio;
+    return VisibilityDetector(
+      key: _videoVisibilityKey,
+      onVisibilityChanged: _onVideoVisibility,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _openDetail,
+        onLongPressStart: _inlineVideoStarted ? null : _openQuickActions,
+        child: _inlineVideoStarted
+            ? AspectRatio(
+                aspectRatio: ratio,
+                child: _inlinePlayer(sound, soundLockedOff),
+              )
+            : Stack(
+                alignment: Alignment.center,
+                children: [
+                  FeedPoster(
+                    imageUrl: post.imageUrl,
+                    aspectRatio: ratio,
+                    showRetry: false,
                   ),
-                )
-              : Stack(
-                  alignment: Alignment.center,
-                  children: [_poster(image), _inlinePlayButton()],
-                ),
+                  _inlinePlayButton(),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _inlinePlayer(bool sound, bool soundLockedOff) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        GagVideoPlayer(
+          key: _videoKey,
+          url: post.videoUrl!,
+          autoPlay: false,
+          soundEnabled: sound,
+          onToggleSound: soundLockedOff
+              ? null
+              : () {
+                  final app = context.read<AppState>();
+                  app.setVideoSound(!app.settings.videoSound);
+                },
+          showControls: true,
+          fallbackImageUrl: post.imageUrl,
+          feedMode: true,
+          // With its own tap handler the player opens the viewer from the
+          // picture and keeps its play button for resuming in place.
+          onTap: _openDetail,
         ),
-      );
-    }
-
-    final imageViewer = MultiTapDetector(
-      onTap: _openDetail,
-      onDoubleTap: doubleTapEnabled ? _openFullscreen : null,
-      child: _poster(image),
-    );
-    return PostMediaHero(tag: _mediaHeroTag, post: post, child: imageViewer);
-  }
-
-  Widget _poster(String? image) {
-    if (image == null) return const SizedBox(height: 200);
-    return CachedNetworkImage(
-      cacheManager: AppImageCache.manager,
-      imageUrl: image,
-      width: double.infinity,
-      fit: BoxFit.fitWidth,
-      placeholder: (_, __) => const AspectRatio(
-        aspectRatio: 4 / 3,
-        child: Center(child: CircularProgressIndicator()),
-      ),
-      errorWidget: (_, __, ___) => const AspectRatio(
-        aspectRatio: 4 / 3,
-        child: Center(child: Icon(Icons.broken_image_outlined, size: 42)),
-      ),
+        // Keeps clear of the controls: holding the seek bar is not a request
+        // for the menu.
+        Positioned.fill(
+          bottom: _videoControlsHeight,
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onLongPressStart: _openQuickActions,
+          ),
+        ),
+      ],
     );
   }
 
+  /// Plays the video in the feed; everywhere around it opens the viewer.
   Widget _inlinePlayButton() {
-    return IgnorePointer(
-      child: Container(
-        decoration: const BoxDecoration(
-          color: Colors.black45,
-          shape: BoxShape.circle,
+    return Semantics(
+      button: true,
+      label: 'Play video',
+      child: Material(
+        color: Colors.black45,
+        shape: const CircleBorder(),
+        child: InkWell(
+          onTap: _playInline,
+          customBorder: const CircleBorder(),
+          child: const Padding(
+            padding: EdgeInsets.all(16),
+            child: Icon(Icons.play_arrow, color: Colors.white, size: 44),
+          ),
         ),
-        padding: const EdgeInsets.all(14),
-        child: const Icon(Icons.play_arrow, color: Colors.white, size: 40),
       ),
     );
   }
