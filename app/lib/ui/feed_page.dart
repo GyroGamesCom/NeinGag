@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:provider/provider.dart';
 
 import '../state/app_state.dart';
@@ -31,6 +32,18 @@ class FeedPage extends StatefulWidget {
 }
 
 class _FeedPageState extends State<FeedPage> {
+  /// How far beyond the screen posts are built, in screens, so their pictures
+  /// have normally loaded before they scroll into view.
+  static const _prefetchScreens = 1.25;
+
+  /// How close to the end of the list, in screens, the next page is requested.
+  /// Further than [_prefetchScreens], so new posts can be prefetched as well.
+  static const _loadMoreScreens = 2.5;
+
+  /// The same distance in pixels after a page failed to load. Much shorter, so
+  /// scrolling without a connection does not keep requesting it.
+  static const _retryDistance = 700.0;
+
   final ScrollController _scroll = ScrollController();
   bool _restored = false;
   bool _autoLoadScheduled = false;
@@ -67,14 +80,28 @@ class _FeedPageState extends State<FeedPage> {
     }
     if (!_restored && c.posts.isNotEmpty && c.savedOffset > 0) {
       _restored = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!_scroll.hasClients) return;
-        final max = _scroll.position.maxScrollExtent;
-        _scroll.jumpTo(math.min(c.savedOffset, max));
-      });
+      _restoreOffset(c.savedOffset);
     }
     if (_jumpToTopPending) _scheduleJumpToTop();
     _scheduleAutoLoadMore();
+  }
+
+  /// Returns to where the feed was left.
+  ///
+  /// The list only estimates its length from the posts it has laid out so far,
+  /// so a deep [target] can lie beyond the first estimate. Every jump lays out
+  /// more posts and improves it; a few of them are enough to arrive.
+  void _restoreOffset(double target, {int jumpsLeft = 5}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients || _jumpToTopPending) return;
+      final position = _scroll.position;
+      final before = position.pixels;
+      _scroll.jumpTo(math.min(target, position.maxScrollExtent));
+      final arrived = position.pixels >= target;
+      final stuck = position.pixels <= before;
+      if (arrived || stuck || jumpsLeft <= 1) return;
+      _restoreOffset(target, jumpsLeft: jumpsLeft - 1);
+    });
   }
 
   void _scheduleJumpToTop() {
@@ -109,19 +136,21 @@ class _FeedPageState extends State<FeedPage> {
         c.loadMore();
         return;
       }
-      final position = _scroll.position;
-      if (position.pixels > position.maxScrollExtent - 700) {
-        c.loadMore();
-      }
+      if (_isNearEnd(_scroll.position)) c.loadMore();
     });
+  }
+
+  bool _isNearEnd(ScrollPosition position) {
+    final distance = c.loadMoreError == null
+        ? position.viewportDimension * _loadMoreScreens
+        : _retryDistance;
+    return position.extentAfter < distance;
   }
 
   void _onScroll() {
     if (!_scroll.hasClients) return;
     final position = _scroll.position;
-    if (position.pixels > position.maxScrollExtent - 700) {
-      c.loadMore();
-    }
+    if (_isNearEnd(position)) c.loadMore();
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(milliseconds: 600), () {
       c.saveOffset(position.pixels);
@@ -155,6 +184,9 @@ class _FeedPageState extends State<FeedPage> {
     final imagesOnly = context.select<AppState, bool>(
       (app) => app.settings.imagesOnlyFeed,
     );
+    // The other tabs stay mounted. Only the one on screen reads ahead, so they
+    // do not compete with it for bandwidth and memory.
+    final tabVisible = Visibility.of(context);
     return AnimatedBuilder(
       animation: c,
       builder: (context, _) {
@@ -202,6 +234,9 @@ class _FeedPageState extends State<FeedPage> {
         _scheduleJumpToTop();
         final list = ListView.builder(
           controller: _scroll,
+          scrollCacheExtent: tabVisible
+              ? const ScrollCacheExtent.viewport(_prefetchScreens)
+              : null,
           padding: EdgeInsets.only(top: topClearance, bottom: bottomClearance),
           itemCount: posts.length + (c.didEnd ? 0 : 1),
           itemBuilder: (context, index) {

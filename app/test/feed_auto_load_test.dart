@@ -4,6 +4,7 @@ import 'package:neingag/core/api/api.dart';
 import 'package:neingag/core/db.dart';
 import 'package:neingag/core/post_fingerprinter.dart';
 import 'package:neingag/core/settings.dart';
+import 'package:neingag/models/cached_feed.dart';
 import 'package:neingag/models/models.dart';
 import 'package:neingag/state/app_state.dart';
 import 'package:neingag/state/feed_controller.dart';
@@ -24,6 +25,14 @@ class _FakeFingerprinter implements PostFingerprinter {
 
 class _FakeDb extends FakeLocalDb {
   Set<String> seen = {};
+  CachedFeed? feed;
+  double scroll = 0;
+
+  @override
+  Future<CachedFeed?> loadFeed(String key) async => feed;
+
+  @override
+  Future<double> loadScroll(String key) async => scroll;
 
   @override
   Future<Set<String>> seenIds() async => seen;
@@ -212,4 +221,57 @@ void main() {
       controller.dispose();
     },
   );
+
+  testWidgets('a deep saved position is restored exactly', (tester) async {
+    // Short posts first: the list's first guess of its own length is far too
+    // small to hold the saved position.
+    Post photo(int n, int height) => Post.fromJson({
+      ..._postJson(n),
+      'images': {
+        'image700': {
+          'url': 'https://example.com/$n.jpg',
+          'width': 700,
+          'height': height,
+        },
+      },
+    });
+    final db = _FakeDb()
+      ..scroll = 6000
+      ..feed = CachedFeed(
+        posts: [
+          for (var n = 1; n <= 6; n++) photo(n, 175),
+          for (var n = 7; n <= 12; n++) photo(n, 1400),
+        ],
+        after: '12',
+        didEnd: true,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+    final app = _FakeApp(db);
+    final controller = FeedController(
+      app: app,
+      key: 'test:feed',
+      fetcher: ({cursor, required count}) => throw UnimplementedError(),
+    );
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(
+        value: app,
+        child: MaterialApp(
+          home: Scaffold(
+            body: FeedPage(controller: controller, title: 'Home'),
+          ),
+        ),
+      ),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+
+    final list = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    expect(list.position.pixels, 6000);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+    controller.dispose();
+  });
 }
