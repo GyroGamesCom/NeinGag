@@ -270,4 +270,82 @@ void main() {
     expect(tree.canLoadMore, isTrue);
     expect(tree.moreReplies, 8);
   });
+
+  test('stops offering replies after the last page was loaded', () {
+    // 9GAG counts removed replies too, so the total is never reached.
+    final root = thread(
+      'root',
+      'alice',
+      100,
+      childrenTotal: 10,
+      childrenUrl: 'https://example.com/children',
+      replies: [comment('r1', 'bob', 110)],
+    )..repliesExhausted = true;
+
+    expect(buildCommentTree(root).canLoadMore, isFalse);
+  });
+
+  test('a top-level row waits for its replies until they are loaded', () {
+    final root = comment('root', 'alice', 100, level: 1, childrenTotal: 3);
+
+    expect(buildCommentTree(root).awaitsReplies, isTrue);
+
+    root.repliesLoaded = true;
+    expect(buildCommentTree(root).awaitsReplies, isFalse);
+  });
+
+  test('links every row to the one it is drawn under', () {
+    final root = thread(
+      'root',
+      'alice',
+      100,
+      replies: [
+        comment('r1', 'bob', 110, text: 'first'),
+        comment('r2', 'carol', 120, text: '@bob second'),
+        comment('r3', 'dave', 130, text: '@carol third'),
+      ],
+    );
+
+    final tree = buildCommentTree(root);
+    final deepest = tree.find(root.replies.last)!;
+
+    expect(deepest.comment.id, 'r3');
+    expect(deepest.parent!.comment.id, 'r2');
+    expect(deepest.parent!.parent!.comment.id, 'r1');
+    expect(deepest.parent!.parent!.parent, same(tree));
+    expect(tree.parent, isNull);
+    expect(tree.find(comment('other', 'erin', 140)), isNull);
+  });
+
+  test('a cached tree is reused until the thread changes', () {
+    final root = thread(
+      'root',
+      'alice',
+      100,
+      replies: [
+        comment('r1', 'bob', 110),
+        comment('r2', 'carol', 120, text: '@bob second'),
+      ],
+    );
+    final cache = CommentTreeCache();
+
+    final tree = cache.treeFor(root);
+    root.collapsed = true;
+    expect(cache.treeFor(root), same(tree));
+
+    final flat = cache.treeFor(root, nestSubReplies: false);
+    expect(ids(flat), ['r1', 'r2']);
+    expect(ids(cache.treeFor(root)), ['r1']);
+
+    root.replies.add(comment('r3', 'dave', 130));
+    expect(ids(cache.treeFor(root)), ['r1', 'r3']);
+
+    // Replacing a reply keeps the length but not the comment.
+    final edited = comment('r4', 'dave', 140, text: '@bob edited');
+    root.replies[2] = edited;
+    expect(cache.treeFor(root).find(edited), isNotNull);
+
+    root.childrenTotal = 9;
+    expect(cache.treeFor(root).totalReplies, 9);
+  });
 }

@@ -82,4 +82,13 @@ void main() {
 
     expect(find.text('Download media'), findsNothing);
   });
+
+  testWidgets('opens the author from the sheet', (tester) async {
+    final result = await _openSheet(tester, comment());
+
+    await tester.tap(find.text('View profile'));
+    await tester.pumpAndSettle();
+
+    expect(result.action, 'profile');
+  });
 }
