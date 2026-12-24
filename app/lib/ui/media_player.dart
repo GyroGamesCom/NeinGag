@@ -89,6 +89,14 @@ class VideoPlayback {
   }
 }
 
+/// Places the moving [picture] and the [overlay] on top of it (play button or
+/// loading spinner) in the space above the controls.
+typedef VideoSurfaceBuilder = Widget Function(
+  BuildContext context,
+  Widget picture,
+  Widget overlay,
+);
+
 /// A self-contained video/GIF surface with play/pause, elapsed time and a
 /// draggable seek bar. Parent rebuilds (for example when comment scroll state
 /// changes) never restart it, and every surface showing the same URL shares
@@ -104,14 +112,12 @@ class GagVideoPlayer extends StatefulWidget {
     this.showControls = true,
     this.fallbackImageUrl,
     this.initialPosition,
-    this.onDoubleTap,
     this.onTap,
     this.onToggleSound,
-    this.onFullscreen,
-    this.onPositionChanged,
     this.feedMode = false,
-    this.safeBottom = false,
-    this.interceptTaps = true,
+    this.backgroundColor = Colors.black,
+    this.surfaceBuilder,
+    this.controlsBuilder,
   });
 
   final String url;
@@ -124,7 +130,6 @@ class GagVideoPlayer extends StatefulWidget {
   final bool showControls;
   final String? fallbackImageUrl;
   final Duration? initialPosition;
-  final VoidCallback? onDoubleTap;
 
   /// When set, tapping the video surface calls this instead of toggling
   /// playback. The central play button still toggles playback.
@@ -133,18 +138,23 @@ class GagVideoPlayer extends StatefulWidget {
   /// Toggles the shared video sound state. When provided, the controls show a
   /// speaker button whose icon reflects [soundEnabled].
   final VoidCallback? onToggleSound;
-  final VoidCallback? onFullscreen;
-  final ValueChanged<Duration>? onPositionChanged;
 
   /// Feed players register with [FeedVideoPlayback], which makes sure only one
   /// inline video plays at a time.
   final bool feedMode;
 
-  /// Use the device's bottom safe-area inset below the controls (fullscreen).
-  final bool safeBottom;
+  /// Fills what the picture and the controls leave uncovered. A viewer that
+  /// fades its own backdrop makes this transparent.
+  final Color backgroundColor;
 
-  /// When false, the parent handles single/double taps on the video surface.
-  final bool interceptTaps;
+  /// Takes over the surface, including its taps, e.g. to make the picture
+  /// zoomable. It is used in every state, so what it builds survives the switch
+  /// from the poster to the playing video. The controls are never part of it.
+  final VideoSurfaceBuilder? surfaceBuilder;
+
+  /// Wraps the controls below the surface, e.g. to fade them or to keep them
+  /// clear of the screen's edge.
+  final Widget Function(BuildContext context, Widget controls)? controlsBuilder;
 
   @override
   State<GagVideoPlayer> createState() => GagVideoPlayerState();
@@ -153,7 +163,6 @@ class GagVideoPlayer extends StatefulWidget {
 class GagVideoPlayerState extends State<GagVideoPlayer> {
   SharedVideoController? _shared;
   VideoPlayerController? _controller;
-  bool _listening = false;
   bool _initialized = false;
   bool _failed = false;
   bool _resumeAfterSeek = false;
@@ -179,7 +188,6 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
       // A feed video is being handed over to the fullscreen viewer: keep the
       // exact frame and playback state that is already on screen.
       shared.controller.setVolume(_volume);
-      _listen();
       _initialized = true;
       if (_wantsPlay && !shared.controller.value.isPlaying) play();
     } else {
@@ -198,12 +206,6 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
     }
   }
 
-  void _listen() {
-    if (_listening) return;
-    _controller?.addListener(_notifyPosition);
-    _listening = true;
-  }
-
   Future<void> _open(SharedVideoController shared) async {
     final controller = shared.controller;
     try {
@@ -219,7 +221,6 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
       if (!mounted) return;
       await controller.setVolume(_volume);
       if (!mounted) return;
-      _listen();
       setState(() => _initialized = true);
       if (_wantsPlay) {
         if (widget.feedMode) FeedVideoPlayback.activate(this);
@@ -235,10 +236,6 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
   void dispose() {
     VideoPlayback.unregister(this);
     if (widget.feedMode) FeedVideoPlayback.unregister(this);
-    if (_listening) {
-      _controller?.removeListener(_notifyPosition);
-      _listening = false;
-    }
     final controller = _controller;
     final shared = _shared;
     _shared = null;
@@ -251,12 +248,6 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
       if (remaining > 0) VideoPlayback.pauseIfUnwanted(controller);
     }
     super.dispose();
-  }
-
-  void _notifyPosition() {
-    final callback = widget.onPositionChanged;
-    final current = _controller?.value.position;
-    if (callback != null && current != null) callback(current);
   }
 
   void pause() {
@@ -293,106 +284,129 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
 
   @override
   Widget build(BuildContext context) {
-    if (_failed) return _fallback(context);
     final controller = _controller;
-    if (!_initialized || controller == null) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          if (widget.fallbackImageUrl != null)
-            CachedNetworkImage(
-              cacheManager: AppImageCache.manager,
-              imageUrl: widget.fallbackImageUrl!,
-              fit: BoxFit.contain,
-              errorWidget: (_, __, ___) => const SizedBox.shrink(),
-            ),
-          const Center(child: CircularProgressIndicator()),
-        ],
-      );
-    }
-
+    final ready = !_failed && _initialized && controller != null;
     return Column(
       children: [
         Expanded(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              const ColoredBox(color: Colors.black),
-              Center(
-                child: AspectRatio(
-                  aspectRatio: controller.value.aspectRatio == 0
-                      ? 16 / 9
-                      : controller.value.aspectRatio,
-                  child: VideoPlayer(controller),
-                ),
-              ),
-              if (widget.interceptTaps)
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: widget.onTap ?? _togglePlay,
-                  onDoubleTap: widget.onDoubleTap,
-                  child: const SizedBox.expand(),
-                ),
-              ValueListenableBuilder<VideoPlayerValue>(
-                valueListenable: controller,
-                builder: (context, value, _) {
-                  if (value.isPlaying) return const SizedBox.shrink();
-                  return Center(
-                    child: IgnorePointer(
-                      ignoring: widget.onTap == null,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: widget.onTap == null ? null : _togglePlay,
-                        child: Container(
-                          decoration: const BoxDecoration(
-                            color: Colors.black45,
-                            shape: BoxShape.circle,
-                          ),
-                          padding: const EdgeInsets.all(16),
-                          child: const Icon(
-                            Icons.play_arrow,
-                            color: Colors.white,
-                            size: 44,
-                          ),
+          child: ready
+              ? _surface(_video(controller), _playButton(controller))
+              : _surface(
+                  _poster(),
+                  _failed
+                      ? const SizedBox.shrink()
+                      : const IgnorePointer(
+                          child: Center(child: CircularProgressIndicator()),
                         ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
+                ),
         ),
-        if (widget.showControls) _controls(controller),
+        if (ready && widget.showControls) _controlBar(controller),
       ],
     );
   }
 
-  Widget _fallback(BuildContext context) {
-    if (widget.fallbackImageUrl != null) {
-      return ColoredBox(
-        color: Colors.black,
-        child: Center(
-          child: CachedNetworkImage(
-            cacheManager: AppImageCache.manager,
-            imageUrl: widget.fallbackImageUrl!,
-            fit: BoxFit.contain,
-            placeholder: (_, __) => const CircularProgressIndicator(),
-            errorWidget: (_, __, ___) => const Icon(
-              Icons.broken_image_outlined,
-              color: Colors.white,
-              size: 42,
-            ),
-          ),
+  Widget _surface(Widget picture, Widget overlay) {
+    final builder = widget.surfaceBuilder;
+    if (builder != null) return builder(context, picture, overlay);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        picture,
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap ?? _togglePlay,
         ),
-      );
-    }
-    return const ColoredBox(
-      color: Colors.black,
+        overlay,
+      ],
+    );
+  }
+
+  Widget _video(VideoPlayerController controller) {
+    return ColoredBox(
+      color: widget.backgroundColor,
       child: Center(
-        child: Icon(Icons.videocam_off_outlined, color: Colors.white, size: 42),
+        child: AspectRatio(
+          aspectRatio: controller.value.aspectRatio == 0
+              ? 16 / 9
+              : controller.value.aspectRatio,
+          child: VideoPlayer(controller),
+        ),
       ),
     );
+  }
+
+  /// Shown over a paused video. It always toggles playback, also where a tap
+  /// next to it does something else.
+  Widget _playButton(VideoPlayerController controller) {
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        if (value.isPlaying) return const SizedBox.shrink();
+        return Center(
+          child: Semantics(
+            button: true,
+            label: 'Play',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _togglePlay,
+              child: Container(
+                decoration: const BoxDecoration(
+                  color: Colors.black45,
+                  shape: BoxShape.circle,
+                ),
+                padding: const EdgeInsets.all(16),
+                child: const Icon(
+                  Icons.play_arrow,
+                  color: Colors.white,
+                  size: 44,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// The still image that stands in until the video plays, or for good when the
+  /// video cannot be loaded.
+  Widget _poster() {
+    final image = widget.fallbackImageUrl;
+    if (!_failed) {
+      if (image == null) return const SizedBox.expand();
+      return CachedNetworkImage(
+        cacheManager: AppImageCache.manager,
+        imageUrl: image,
+        fit: BoxFit.contain,
+        errorWidget: (_, __, ___) => const SizedBox.shrink(),
+      );
+    }
+    return ColoredBox(
+      color: widget.backgroundColor,
+      child: image == null
+          ? const Icon(
+              Icons.videocam_off_outlined,
+              color: Colors.white,
+              size: 42,
+            )
+          : CachedNetworkImage(
+              cacheManager: AppImageCache.manager,
+              imageUrl: image,
+              fit: BoxFit.contain,
+              placeholder: (_, __) =>
+                  const Center(child: CircularProgressIndicator()),
+              errorWidget: (_, __, ___) => const Icon(
+                Icons.broken_image_outlined,
+                color: Colors.white,
+                size: 42,
+              ),
+            ),
+    );
+  }
+
+  Widget _controlBar(VideoPlayerController controller) {
+    final controls = _controls(controller);
+    return widget.controlsBuilder?.call(context, controls) ?? controls;
   }
 
   Widget _controls(VideoPlayerController controller) {
@@ -463,6 +477,7 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
                       color: Colors.white,
                       size: 22,
                     ),
+                    tooltip: value.isPlaying ? 'Pause' : 'Play',
                   ),
                   Text(
                     '${formatDuration(value.position)} / ${formatDuration(value.duration)}',
@@ -488,17 +503,6 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
                           ? 'Mute video sound'
                           : 'Unmute video sound',
                     ),
-                  if (widget.onFullscreen != null)
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      onPressed: widget.onFullscreen,
-                      icon: const Icon(
-                        Icons.fullscreen,
-                        color: Colors.white,
-                        size: 22,
-                      ),
-                      tooltip: 'Fullscreen',
-                    ),
                 ],
               ),
             ),
@@ -506,12 +510,7 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
         );
       },
     );
-    return ColoredBox(
-      color: Colors.black,
-      child: widget.safeBottom
-          ? SafeArea(top: false, child: controls)
-          : controls,
-    );
+    return ColoredBox(color: widget.backgroundColor, child: controls);
   }
 }
 

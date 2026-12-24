@@ -6,12 +6,14 @@ import 'package:neingag/core/settings.dart';
 import 'package:neingag/models/api_models.dart';
 import 'package:neingag/models/models.dart';
 import 'package:neingag/state/app_state.dart';
-import 'package:neingag/ui/fullscreen_media_page.dart';
+import 'package:neingag/ui/media_player.dart';
 import 'package:neingag/ui/page_routes.dart';
 import 'package:neingag/ui/post_detail_page.dart';
+import 'package:neingag/ui/viewer/zoomable_media.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'fake_video_platform.dart';
 import 'fakes.dart';
 
 class _FakeApi extends Api {
@@ -51,6 +53,77 @@ void main() {
       'image700': {'url': 'https://example.com/$id.jpg'},
     },
   });
+
+  Comment comment(String text) => Comment.fromJson({
+    'commentId': 'c1',
+    'text': text,
+    'level': 1,
+    'timestamp': 100,
+    'user': {'loginName': 'alice', 'accountId': 'a_alice'},
+  });
+
+  /// Lets a released gesture come to rest. The loading spinners in the viewer
+  /// never stop, so `pumpAndSettle` would not return.
+  Future<void> settle(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+  }
+
+  /// Opens [viewer] on top of a feed on a 400x800 screen, the way a card does.
+  Future<void> openViewer(
+    WidgetTester tester,
+    PostDetailPage viewer, {
+    Map<String, Object> settings = const {},
+    List<Comment> comments = const [],
+    PostDetailTransition transition = PostDetailTransition.media,
+  }) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues(settings);
+    final prefs = await SharedPreferences.getInstance();
+    final store = SettingsStore();
+    await store.load();
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(
+        value: _FakeAppState(store, _FakeApi(prefs, comments)),
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  PostDetailRoute<void>(
+                    transition: transition,
+                    builder: (_) => viewer,
+                  ),
+                ),
+                child: const Text('feed'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('feed'));
+    await settle(tester);
+    expect(find.byType(PostDetailPage), findsOneWidget);
+    expect(find.text('feed'), findsNothing);
+  }
+
+  Future<void> doubleTapAt(WidgetTester tester, Offset position) async {
+    await tester.tapAt(position);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(position);
+    await settle(tester);
+  }
+
+  double zoom(WidgetTester tester) =>
+      tester.state<ZoomableMediaState>(find.byType(ZoomableMedia)).view.scale;
+
+  double commentsTop(WidgetTester tester) =>
+      tester.getTopLeft(find.text('Comments')).dy;
 
   testWidgets('a poll post shows its poll options in the viewer', (
     tester,
@@ -134,105 +207,279 @@ void main() {
     expect(find.text('post a'), findsOneWidget);
     final center = tester.getCenter(find.byType(PostDetailPage));
     for (final next in ['post b', 'post c', 'post d']) {
-      await tester.dragFrom(center, const Offset(-140, 0));
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.dragFrom(center, const Offset(-390, 0));
+      await settle(tester);
       expect(find.text(next), findsOneWidget);
     }
   });
 
-  testWidgets('double-tap on fullscreen media opens it zoomed in', (
+  testWidgets('double-tap zooms the photo where it is', (tester) async {
+    await openViewer(
+      tester,
+      PostDetailPage(post: photo('a'), initiallyExpanded: true),
+    );
+    const center = Offset(200, 400);
+    expect(zoom(tester), 1);
+
+    await doubleTapAt(tester, center);
+    expect(zoom(tester), closeTo(2.5, 0.001));
+
+    // One finger now moves the picture and nothing else.
+    for (final drag in const [Offset(180, 0), Offset(0, 300)]) {
+      await tester.dragFrom(center, drag);
+      await settle(tester);
+      expect(find.byType(PostDetailPage), findsOneWidget);
+      expect(tester.getTopLeft(find.byType(PostDetailPage)), Offset.zero);
+      expect(find.text('feed'), findsNothing);
+    }
+
+    await doubleTapAt(tester, center);
+    expect(zoom(tester), 1);
+    await tester.dragFrom(center, const Offset(190, 0));
+    await settle(tester);
+    expect(find.byType(PostDetailPage), findsNothing);
+  });
+
+  testWidgets('double-tap in the split view zooms in full screen', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    final settings = SettingsStore();
-    await settings.load();
-    final post = photo('a');
+    await openViewer(tester, PostDetailPage(post: photo('a')));
+    expect(commentsTop(tester), inInclusiveRange(352, 400));
 
-    await tester.pumpWidget(
-      ChangeNotifierProvider<AppState>.value(
-        value: _FakeAppState(settings, _FakeApi(prefs)),
-        child: MaterialApp(
-          home: PostDetailPage(post: post, initiallyExpanded: true),
-        ),
-      ),
+    await doubleTapAt(tester, const Offset(200, 200));
+
+    expect(zoom(tester), closeTo(2.5, 0.001));
+    expect(commentsTop(tester), greaterThan(799));
+  });
+
+  testWidgets('without double-tap zoom a tap shows the controls at once', (
+    tester,
+  ) async {
+    await openViewer(
+      tester,
+      PostDetailPage(post: photo('a'), initiallyExpanded: true),
+      settings: {'setting_double_tap_fullscreen': false},
     );
-    await tester.pump(const Duration(milliseconds: 100));
+    double backButtonOpacity() => tester
+        .widget<AnimatedOpacity>(
+          find
+              .ancestor(
+                of: find.byTooltip('Back'),
+                matching: find.byType(AnimatedOpacity),
+              )
+              .first,
+        )
+        .opacity;
+    expect(backButtonOpacity(), 0);
 
-    final center = tester.getCenter(find.byType(PostDetailPage));
-    await tester.tapAt(center);
-    await tester.pump(const Duration(milliseconds: 60));
-    await tester.tapAt(center);
+    await tester.tapAt(const Offset(200, 400));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+    expect(backButtonOpacity(), 1);
 
-    expect(find.byType(FullscreenMediaPage), findsOneWidget);
-    final controller = tester
-        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
-        .transformationController!;
-    expect(
-      controller.value.getMaxScaleOnAxis(),
-      closeTo(FullscreenMediaPage.zoomedPhotoScale, 0.01),
+    await doubleTapAt(tester, const Offset(200, 400));
+    expect(zoom(tester), 1);
+  });
+
+  testWidgets('dragging the photo down uncovers the feed and closes', (
+    tester,
+  ) async {
+    await openViewer(
+      tester,
+      PostDetailPage(post: photo('a'), initiallyExpanded: true),
     );
+
+    final finger = await tester.startGesture(const Offset(200, 400));
+    await finger.moveBy(const Offset(0, 20));
+    await finger.moveBy(const Offset(0, 100));
+    await tester.pump();
+    expect(find.text('feed'), findsOneWidget);
+    expect(find.byType(PostDetailPage), findsOneWidget);
+
+    // Less than a fifth of the screen: the photo goes back to its place.
+    await finger.up();
+    await settle(tester);
+    expect(find.byType(PostDetailPage), findsOneWidget);
+    expect(find.text('feed'), findsNothing);
+
+    await tester.dragFrom(const Offset(200, 400), const Offset(0, 220));
+    await settle(tester);
+    expect(find.byType(PostDetailPage), findsNothing);
+    expect(find.text('feed'), findsOneWidget);
+  });
+
+  testWidgets('dragging the photo up pulls the comments in', (tester) async {
+    await openViewer(
+      tester,
+      PostDetailPage(post: photo('a'), initiallyExpanded: true),
+      comments: [comment('hello comment')],
+    );
+    final hidden = commentsTop(tester);
+
+    final finger = await tester.startGesture(const Offset(200, 600));
+    await finger.moveBy(const Offset(0, -20));
+    await finger.moveBy(const Offset(0, -160));
+    await tester.pump();
+    expect(commentsTop(tester), closeTo(hidden - 160, 0.5));
+
+    await finger.up();
+    await settle(tester);
+    // The split view keeps 352 of the 800 pixels for the media.
+    expect(commentsTop(tester), closeTo(hidden - 448, 0.5));
+  });
+
+  testWidgets('pulling a short comment list down brings the media back', (
+    tester,
+  ) async {
+    await openViewer(
+      tester,
+      PostDetailPage(post: photo('a')),
+      comments: [comment('hello comment')],
+    );
+    final split = commentsTop(tester);
+
+    // One comment does not fill the list, so there is nothing to scroll.
+    final finger = await tester.startGesture(
+      tester.getCenter(find.text('hello comment')),
+    );
+    await finger.moveBy(const Offset(0, 20));
+    await finger.moveBy(const Offset(0, 60));
+    await tester.pump();
+    expect(commentsTop(tester), closeTo(split + 60, 0.5));
+
+    // Going back up returns the panel first.
+    await finger.moveBy(const Offset(0, -40));
+    await tester.pump();
+    expect(commentsTop(tester), closeTo(split + 20, 0.5));
+    await finger.up();
+    await settle(tester);
+    expect(commentsTop(tester), closeTo(split, 0.5));
+
+    await tester.dragFrom(
+      tester.getCenter(find.text('hello comment')),
+      const Offset(0, 220),
+    );
+    await settle(tester);
+    expect(commentsTop(tester), greaterThan(799));
+  });
+
+  for (final (name, comments) in [
+    ('without comments', <Comment>[]),
+    ('with a single comment', [comment('hello comment')]),
+  ]) {
+    testWidgets('full-screen comments $name can be pulled down', (
+      tester,
+    ) async {
+      await openViewer(
+        tester,
+        PostDetailPage(post: photo('a'), initiallyComments: true),
+        comments: comments,
+        transition: PostDetailTransition.comments,
+      );
+      expect(commentsTop(tester), lessThan(80));
+
+      await tester.dragFrom(const Offset(200, 400), const Offset(0, 200));
+      await settle(tester);
+
+      expect(commentsTop(tester), inInclusiveRange(352, 400));
+    });
+  }
+
+  group('video', () {
+    final video = Post.fromJson({
+      'id': 'v',
+      'type': 'Animated',
+      'title': 'post v',
+      'images': {
+        'image700': {'url': 'https://example.com/v.jpg'},
+        'image700sv': {'url': 'https://example.com/v.mp4'},
+      },
+    });
+
+    setUp(FakeVideoPlatform.install);
+
+    GagVideoPlayerState player(WidgetTester tester) =>
+        tester.state<GagVideoPlayerState>(find.byType(GagVideoPlayer));
+
+    Future<void> tearDownViewer(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    testWidgets('pauses behind the comments and carries on afterwards', (
+      tester,
+    ) async {
+      await openViewer(tester, PostDetailPage(post: video));
+      final state = player(tester);
+      expect(state.isPlaying, isTrue);
+
+      final header = find.text('Comments');
+      await tester.dragFrom(tester.getCenter(header), const Offset(0, -200));
+      await settle(tester);
+      expect(commentsTop(tester), lessThan(80));
+      expect(state.isPlaying, isFalse);
+
+      await tester.dragFrom(tester.getCenter(header), const Offset(0, 200));
+      await settle(tester);
+      expect(player(tester), same(state));
+      expect(state.isPlaying, isTrue);
+
+      await tearDownViewer(tester);
+    });
+
+    testWidgets('zooms without its controls', (tester) async {
+      await openViewer(
+        tester,
+        PostDetailPage(post: video, initiallyExpanded: true),
+      );
+      final seekBar = tester.getRect(find.byType(Slider));
+
+      await doubleTapAt(tester, const Offset(200, 400));
+
+      expect(zoom(tester), greaterThan(2));
+      expect(tester.getRect(find.byType(Slider)), seekBar);
+      expect(player(tester).isPlaying, isTrue);
+
+      await tearDownViewer(tester);
+    });
+
+    testWidgets('dragging the seek bar does not swipe the page away', (
+      tester,
+    ) async {
+      await openViewer(
+        tester,
+        PostDetailPage(post: video, initiallyExpanded: true),
+      );
+
+      final finger = await tester.startGesture(
+        tester.getRect(find.byType(Slider)).centerLeft + const Offset(30, 0),
+      );
+      await finger.moveBy(const Offset(20, 0));
+      await finger.moveBy(const Offset(250, 0));
+      await tester.pump();
+      expect(tester.getTopLeft(find.byType(PostDetailPage)), Offset.zero);
+      await finger.up();
+      await settle(tester);
+      expect(find.byType(PostDetailPage), findsOneWidget);
+
+      await tearDownViewer(tester);
+    });
   });
 
   testWidgets('right swipe anywhere on comments returns to the feed', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(400, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    final settings = SettingsStore();
-    await settings.load();
-    final comment = Comment.fromJson({
-      'commentId': 'c1',
-      'text': 'hello comment',
-      'level': 1,
-      'timestamp': 100,
-      'user': {'loginName': 'alice', 'accountId': 'a_alice'},
-    });
-
-    await tester.pumpWidget(
-      ChangeNotifierProvider<AppState>.value(
-        value: _FakeAppState(settings, _FakeApi(prefs, [comment])),
-        child: MaterialApp(
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: TextButton(
-                onPressed: () => Navigator.of(context).push(
-                  PostDetailRoute<void>(
-                    transition: PostDetailTransition.comments,
-                    builder: (_) => PostDetailPage(
-                      post: photo('a'),
-                      initiallyComments: true,
-                    ),
-                  ),
-                ),
-                child: const Text('feed'),
-              ),
-            ),
-          ),
-        ),
-      ),
+    await openViewer(
+      tester,
+      PostDetailPage(post: photo('a'), initiallyComments: true),
+      comments: [comment('hello comment')],
+      transition: PostDetailTransition.comments,
     );
-
-    await tester.tap(find.text('feed'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('hello comment'), findsOneWidget);
 
     // Start right on the left edge: the comments panel should still claim it
     // as a swipe back rather than ignoring the edge.
-    final rect = tester.getRect(find.byType(PostDetailPage));
-    await tester.dragFrom(
-      Offset(rect.left + 4, rect.center.dy),
-      const Offset(160, 0),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.dragFrom(const Offset(4, 400), const Offset(240, 0));
+    await settle(tester);
 
     expect(find.byType(PostDetailPage), findsNothing);
     expect(find.text('feed'), findsOneWidget);
@@ -283,8 +530,7 @@ void main() {
         tester.getCenter(find.text('12')),
         const Offset(0, -140),
       );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
 
       final commentsOnlyHeaderTop = tester.getTopLeft(header).dy;
       expect(commentsOnlyHeaderTop, lessThan(80));
@@ -295,8 +541,7 @@ void main() {
         tester.getCenter(find.text('12')),
         const Offset(0, 140),
       );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
 
       expect(tester.getTopLeft(header).dy, greaterThan(150));
     },
