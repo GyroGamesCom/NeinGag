@@ -4,7 +4,7 @@ All notable changes to NeinGag are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.5.0] - 2026-12-25
 
 ### Added
 
@@ -286,6 +286,7 @@ First public release.
 - Push notifications are settings parity; the app does not register for
   remote push delivery.
 
+[1.5.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.5.0
 [1.4.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.4.0
 [1.3.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.3.0
 [1.2.0]: https://github.com/GyroGamesCom/NeinGag/releases/tag/v1.2.0
