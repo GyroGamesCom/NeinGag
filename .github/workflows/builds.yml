@@ -96,6 +96,15 @@ jobs:
           fi
           mkdir -p ~/.android
           printf '%s' "$KEYSTORE" | base64 --decode >~/.android/debug.keystore
+          SIGNER=$(keytool -exportcert -alias androiddebugkey -storepass android \
+            -keystore ~/.android/debug.keystore | sha256sum | cut -d' ' -f1)
+          if [ "$SIGNER" != "$SIGNER_SHA256" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 holds another key ($SIGNER)"
+            exit 1
+          fi
+          # The runner sets XDG_CONFIG_HOME, where Gradle would look for the key
+          # first and create a new one.
+          echo "ANDROID_USER_HOME=$HOME/.android" >>"$GITHUB_ENV"
 
       # Without --no-pub: only then does Flutter leave the plugins that are just
       # for tests out of a release build.
@@ -121,7 +130,9 @@ jobs:
         run: |
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           for APK in dist/*.apk; do
-            if ! "$APKSIGNER" verify --print-certs "$APK" | grep -q "SHA-256 digest: $SIGNER_SHA256"; then
+            CERTS=$("$APKSIGNER" verify --print-certs "$APK")
+            echo "$APK: $CERTS"
+            if [[ "$CERTS" != *"SHA-256 digest: $SIGNER_SHA256"* ]]; then
               echo "::error::$APK is not signed with the release key"
               exit 1
             fi
