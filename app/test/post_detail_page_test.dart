@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neingag/core/api/api.dart';
 import 'package:neingag/core/db.dart';
@@ -9,6 +10,7 @@ import 'package:neingag/state/app_state.dart';
 import 'package:neingag/ui/media_player.dart';
 import 'package:neingag/ui/page_routes.dart';
 import 'package:neingag/ui/post_detail_page.dart';
+import 'package:neingag/ui/post_media_hero.dart';
 import 'package:neingag/ui/viewer/zoomable_media.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -77,6 +79,7 @@ void main() {
     Map<String, Object> settings = const {},
     List<Comment> comments = const [],
     PostDetailTransition transition = PostDetailTransition.media,
+    Widget? card,
   }) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
@@ -99,7 +102,7 @@ void main() {
                     builder: (_) => viewer,
                   ),
                 ),
-                child: const Text('feed'),
+                child: Column(children: [const Text('feed'), ?card]),
               ),
             ),
           ),
@@ -213,6 +216,98 @@ void main() {
     }
   });
 
+  testWidgets('swiping goes on past the posts that were loaded', (
+    tester,
+  ) async {
+    final posts = [photo('a'), photo('b')];
+    var pages = 0;
+    await openViewer(
+      tester,
+      PostDetailPage(
+        post: posts.first,
+        siblings: [...posts],
+        loadMoreSiblings: () async {
+          if (++pages == 1) posts.addAll([photo('c'), photo('d')]);
+          return posts;
+        },
+        initiallyExpanded: true,
+      ),
+      settings: {'setting_swipe_next_post': true},
+    );
+
+    for (final next in ['post b', 'post c', 'post d']) {
+      await tester.dragFrom(const Offset(300, 400), const Offset(-125, 0));
+      await settle(tester);
+      expect(find.text(next), findsOneWidget);
+    }
+    // The end asks once more and stays where it is.
+    final asked = pages;
+    await tester.dragFrom(const Offset(300, 400), const Offset(-125, 0));
+    await settle(tester);
+    expect(pages, asked + 1);
+    expect(find.text('post d'), findsOneWidget);
+  });
+
+  group('swiping left over the comments', () {
+    const overComments = Offset(300, 600);
+
+    Future<void> openPosts(WidgetTester tester, {bool comments = false}) =>
+        openViewer(
+          tester,
+          PostDetailPage(
+            post: photo('a'),
+            siblings: [photo('a'), photo('b'), photo('c')],
+            initiallyComments: comments,
+          ),
+          settings: {'setting_swipe_next_post': true},
+          comments: [comment('first!')],
+        );
+
+    testWidgets('opens the next post in the split view', (tester) async {
+      await openPosts(tester);
+      final split = commentsTop(tester);
+
+      for (final next in ['post b', 'post c']) {
+        await tester.dragFrom(overComments, const Offset(-125, 0));
+        await settle(tester);
+        expect(find.text(next), findsOneWidget);
+        expect(commentsTop(tester), closeTo(split, 0.5));
+      }
+    });
+
+    testWidgets('springs back when it is too short', (tester) async {
+      await openPosts(tester);
+
+      await tester.dragFrom(overComments, const Offset(-110, 0));
+      await settle(tester);
+
+      expect(find.text('post a'), findsOneWidget);
+    });
+
+    testWidgets('does nothing when they fill the screen', (tester) async {
+      await openPosts(tester, comments: true);
+
+      await tester.dragFrom(overComments, const Offset(-200, 0));
+      await settle(tester);
+
+      expect(find.text('post a'), findsOneWidget);
+    });
+
+    testWidgets('does nothing while a comment is being written', (
+      tester,
+    ) async {
+      await openPosts(tester);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 250);
+      addTearDown(tester.view.resetViewInsets);
+      await settle(tester);
+
+      await tester.dragFrom(const Offset(300, 420), const Offset(-200, 0));
+      await settle(tester);
+
+      expect(find.text('post a'), findsOneWidget);
+    });
+  });
+
   testWidgets('double-tap zooms the photo where it is', (tester) async {
     await openViewer(
       tester,
@@ -307,6 +402,137 @@ void main() {
     expect(find.text('feed'), findsOneWidget);
   });
 
+  for (final (name, heroTag) in [('flies', Object()), ('glides', null)]) {
+    testWidgets('after a short right swipe the photo $name back to the feed', (
+      tester,
+    ) async {
+      await openViewer(
+        tester,
+        PostDetailPage(
+          post: photo('a'),
+          initiallyExpanded: true,
+          heroTag: heroTag,
+        ),
+        // The card the photo was opened from.
+        card: heroTag == null
+            ? null
+            : PostMediaHero(
+                tag: heroTag,
+                post: photo('a'),
+                child: const SizedBox(width: 300, height: 200),
+              ),
+      );
+      final viewer = find.byType(PostDetailPage);
+      final media = find.byType(ZoomableMedia);
+
+      // Too short: the photo gives way, the page stays, and both come back.
+      var finger = await tester.startGesture(const Offset(200, 400));
+      await finger.moveBy(const Offset(20, 0));
+      await finger.moveBy(const Offset(30, 0));
+      await tester.pump();
+      expect(tester.getTopLeft(viewer), Offset.zero);
+      expect(tester.getCenter(media).dx, greaterThan(220));
+      expect(find.text('feed'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 200));
+      await finger.up();
+      await settle(tester);
+      expect(viewer, findsOneWidget);
+      expect(tester.getCenter(media).dx, 200);
+      expect(find.text('feed'), findsNothing);
+
+      // A little further it leaves with the finger still down.
+      finger = await tester.startGesture(const Offset(200, 400));
+      await finger.moveBy(const Offset(20, 0));
+      await finger.moveBy(const Offset(45, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(viewer, findsOneWidget);
+      expect(find.text('feed'), findsOneWidget);
+      expect(
+        find.byType(PostMediaHeroShuttle),
+        heroTag == null ? findsNothing : findsOneWidget,
+      );
+      if (heroTag == null) {
+        expect(tester.getCenter(media).dx, greaterThan(260));
+      }
+      await settle(tester);
+      expect(viewer, findsNothing);
+      expect(find.byType(PostMediaHeroShuttle), findsNothing);
+
+      await finger.up();
+      await settle(tester);
+      expect(find.text('feed'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('the split view still slides away with the finger', (
+    tester,
+  ) async {
+    await openViewer(tester, PostDetailPage(post: photo('a')));
+
+    final finger = await tester.startGesture(const Offset(100, 200));
+    await finger.moveBy(const Offset(20, 0));
+    await finger.moveBy(const Offset(30, 0));
+    await tester.pump();
+    expect(
+      tester.getTopLeft(find.byType(PostDetailPage)).dx,
+      closeTo(30, 0.001),
+    );
+
+    await finger.moveBy(const Offset(15, 0));
+    await settle(tester);
+    await finger.up();
+    await settle(tester);
+    expect(find.byType(PostDetailPage), findsNothing);
+  });
+
+  for (final enabled in [false, true]) {
+    testWidgets('gestures ${enabled ? 'tick' : 'stay silent'} with haptics '
+        '${enabled ? 'on' : 'off'}', (tester) async {
+      var ticks = 0;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') ticks++;
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await openViewer(
+        tester,
+        PostDetailPage(post: photo('a'), initiallyExpanded: true),
+        settings: {if (enabled) 'setting_gesture_haptics': true},
+      );
+      ticks = 0;
+
+      // To the comments and back over the split view, a cancelled throw, and a
+      // swipe back.
+      await tester.dragFrom(const Offset(200, 600), const Offset(0, -200));
+      await settle(tester);
+      expect(ticks, enabled ? 1 : 0);
+      for (var stage = 2; stage <= 3; stage++) {
+        await tester.dragFrom(
+          tester.getCenter(find.text('Comments')),
+          const Offset(0, 200),
+        );
+        await settle(tester);
+        expect(ticks, enabled ? stage : 0);
+      }
+      final finger = await tester.startGesture(const Offset(200, 300));
+      await finger.moveBy(const Offset(0, 20));
+      await finger.moveBy(const Offset(0, 200));
+      await finger.moveBy(const Offset(0, -190));
+      await finger.up();
+      await settle(tester);
+      expect(ticks, enabled ? 4 : 0);
+      await tester.dragFrom(const Offset(200, 400), const Offset(120, 0));
+      await settle(tester);
+      expect(ticks, enabled ? 5 : 0);
+      expect(find.byType(PostDetailPage), findsNothing);
+    });
+  }
+
   testWidgets('dragging the photo up pulls the comments in', (tester) async {
     await openViewer(
       tester,
@@ -322,6 +548,14 @@ void main() {
     expect(commentsTop(tester), closeTo(hidden - 160, 0.5));
 
     await finger.up();
+    await settle(tester);
+    // Straight to the comments, without a stop at the split view.
+    expect(commentsTop(tester), lessThan(80));
+
+    await tester.dragFrom(
+      tester.getCenter(find.text('Comments')),
+      const Offset(0, 200),
+    );
     await settle(tester);
     // The split view keeps 352 of the 800 pixels for the media.
     expect(commentsTop(tester), closeTo(hidden - 448, 0.5));
@@ -426,14 +660,92 @@ void main() {
       await tearDownViewer(tester);
     });
 
-    testWidgets('zooms without its controls', (tester) async {
+    double controlsOpacity(WidgetTester tester) => tester
+        .widget<AnimatedOpacity>(
+          find
+              .ancestor(
+                of: find.byType(Slider),
+                matching: find.byType(AnimatedOpacity),
+              )
+              .first,
+        )
+        .opacity;
+
+    testWidgets('full screen shows the controls with the title on a tap', (
+      tester,
+    ) async {
+      await openViewer(
+        tester,
+        PostDetailPage(post: video, initiallyExpanded: true),
+      );
+      final picture = tester.getRect(find.byType(ZoomableMedia));
+      expect(picture, const Rect.fromLTWH(0, 0, 400, 800));
+      expect(controlsOpacity(tester), 0);
+
+      // Hidden controls do not react.
+      await tester.tapAt(tester.getCenter(find.byTooltip('Pause')));
+      await settle(tester);
+      expect(player(tester).isPlaying, isTrue);
+      expect(controlsOpacity(tester), 1);
+      expect(tester.getRect(find.byType(ZoomableMedia)), picture);
+
+      await tester.tap(find.byTooltip('Pause'));
+      await settle(tester);
+      expect(player(tester).isPlaying, isFalse);
+      expect(controlsOpacity(tester), 1);
+
+      await tester.tapAt(const Offset(200, 200));
+      await settle(tester);
+      expect(controlsOpacity(tester), 0);
+
+      await tearDownViewer(tester);
+    });
+
+    testWidgets('the split view keeps the controls below the picture', (
+      tester,
+    ) async {
+      await openViewer(tester, PostDetailPage(post: video));
+
+      expect(controlsOpacity(tester), 1);
+      expect(
+        tester.getRect(find.byType(ZoomableMedia)).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(Slider)).top),
+      );
+
+      await tearDownViewer(tester);
+    });
+
+    testWidgets('a double-tap pauses and resumes', (tester) async {
+      await openViewer(
+        tester,
+        PostDetailPage(post: video, initiallyExpanded: true),
+      );
+
+      // The second one lands on the play button of the paused video.
+      for (final playing in [false, true, false]) {
+        await doubleTapAt(tester, const Offset(200, 400));
+        expect(player(tester).isPlaying, playing);
+        expect(controlsOpacity(tester), 0);
+        expect(zoom(tester), 1);
+      }
+
+      await tearDownViewer(tester);
+    });
+
+    testWidgets('a pinch zooms without the controls', (tester) async {
       await openViewer(
         tester,
         PostDetailPage(post: video, initiallyExpanded: true),
       );
       final seekBar = tester.getRect(find.byType(Slider));
 
-      await doubleTapAt(tester, const Offset(200, 400));
+      final left = await tester.startGesture(const Offset(150, 400));
+      final right = await tester.startGesture(const Offset(250, 400));
+      await left.moveBy(const Offset(-70, 0));
+      await right.moveBy(const Offset(70, 0));
+      await right.up();
+      await left.up();
+      await settle(tester);
 
       expect(zoom(tester), greaterThan(2));
       expect(tester.getRect(find.byType(Slider)), seekBar);
@@ -449,6 +761,9 @@ void main() {
         tester,
         PostDetailPage(post: video, initiallyExpanded: true),
       );
+
+      await tester.tapAt(const Offset(200, 200));
+      await settle(tester);
 
       final finger = await tester.startGesture(
         tester.getRect(find.byType(Slider)).centerLeft + const Offset(30, 0),
@@ -478,7 +793,7 @@ void main() {
 
     // Start right on the left edge: the comments panel should still claim it
     // as a swipe back rather than ignoring the edge.
-    await tester.dragFrom(const Offset(4, 400), const Offset(240, 0));
+    await tester.dragFrom(const Offset(4, 400), const Offset(65, 0));
     await settle(tester);
 
     expect(find.byType(PostDetailPage), findsNothing);

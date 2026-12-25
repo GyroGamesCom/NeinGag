@@ -14,11 +14,15 @@ All notable changes to NeinGag are documented here. This project follows
   videos, text and poll posts are hidden; playback stays muted and shown posts
   are not recorded in the seen history. The preference persists and is also in
   Settings → Feed.
-- Swiping back from a post follows the finger: dragging right anywhere in the
-  viewer slides it away over the feed, a fullscreen photo or video can be
-  dragged down to dismiss it, and either gesture can be taken back before
-  letting go. The media, split and comments stages move with the drag as well.
-  Pictures and videos attached to comments close the same way.
+- A short swipe right anywhere in a post goes back to the feed: the split view
+  and the comments slide off by themselves, a fullscreen photo flies back to its
+  feed card and a video glides off. A fullscreen photo or video can also be
+  dragged down to dismiss it, which can be taken back before letting go. The
+  media, split and comments stages move with the drag as well, and dragging up
+  from fullscreen media opens the comments full screen. Pictures and videos
+  attached to comments close the same way.
+- “Gesture haptics” in Settings → Media: tactile feedback for the viewer's
+  swipes and drags, off by default.
 - Floating thread controls: while the start of a long thread is scrolled away,
   buttons collapse the thread or jump to the next (hold: previous) comment.
   “Collapse all” / “Expand all” sits at the top of the comments.
@@ -33,11 +37,16 @@ All notable changes to NeinGag are documented here. This project follows
   the “Continue this thread” sub-screens are gone. Tapping a comment folds it
   with all of its replies into one row, tapping a guide line folds the comment
   it belongs to, and folding a branch whose start is scrolled away lands on it.
-- Photos and videos zoom in place: they open fully visible instead of at 1.3×,
-  double-tap zooms into the tapped spot and back out, and pinching always works.
-  “Double-tap for fullscreen” in Settings is now “Double-tap to zoom”.
-- Tapping fullscreen media shows or hides the title and back button together.
+- Photos and videos zoom in place: they open fully visible instead of at 1.3×
+  and pinching always works. Double-tap zooms a photo into the tapped spot and
+  back out, and pauses or resumes a video or GIF. “Double-tap for fullscreen” in
+  Settings is now “Double-tap to zoom”.
+- Tapping fullscreen media shows or hides the title, the back button and a
+  video's controls together, and the video uses the whole screen behind them.
   “Fullscreen overlay” in Settings decides whether they start out visible.
+- Pictures, videos and GIFs from comments work the same in full screen: they
+  open without the close button and controls, a tap brings them up, and GIFs can
+  be paused and scrubbed like videos when 9GAG offers a video version.
 - A single tap in the feed opens the post immediately. Double-tap in the feed is
   gone; videos play and pause with their buttons.
 - Feed cards reserve the height of their media up front and pictures load ahead
@@ -46,6 +55,10 @@ All notable changes to NeinGag are documented here. This project follows
 - Feed videos start, and posts count as seen, only after staying in view for a
   moment, so a fling no longer triggers either for everything it passes.
 - Blocking a user from a post asks for confirmation.
+- **Swipe for next post** completes after about a third of the screen or with a
+  quick flick, without waiting for the finger to lift, and no longer stops at
+  the posts that were loaded when the viewer was opened. In the split view it
+  also works over the comments.
 
 ### Fixed
 

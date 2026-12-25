@@ -532,6 +532,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setGestureHaptics(bool value) async {
+    await settings.setGestureHaptics(value);
+    notifyListeners();
+  }
+
   Future<void> setFollowThreadOnReply(bool value) async {
     await settings.setFollowThreadOnReply(value);
     notifyListeners();

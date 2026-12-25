@@ -3,10 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'axis_drag.dart';
 import 'interactive_pop_route.dart';
 import 'viewer_motion.dart';
 
-/// Tracks a picture or video that is being thrown away with a vertical drag.
+/// Tracks a picture or video that is being thrown away, either with a vertical
+/// drag or with a short swipe to the right.
 ///
 /// The media follows the finger in both axes and shrinks a little while the
 /// black behind it fades, so the page it was opened from shows through before
@@ -24,7 +26,7 @@ class MediaDismissController extends ChangeNotifier {
   /// Fraction of the page height that dismisses when the finger lets go.
   static const commitFraction = 0.2;
 
-  /// Fraction of the page height at which the backdrop is fully gone.
+  /// Fraction of the page at which the backdrop is fully gone.
   static const _fadeFraction = 0.4;
   static const _flyOutDuration = Duration(milliseconds: 260);
 
@@ -37,19 +39,27 @@ class MediaDismissController extends ChangeNotifier {
   Offset _pivot = Offset.zero;
   Offset _settleFrom = Offset.zero;
   Offset _settleTo = Offset.zero;
-  double _height = 1;
+  Size _page = const Size(1, 1);
+  Axis _axis = Axis.vertical;
+  bool _heroTakesOver = false;
   bool _crossedThreshold = false;
+  bool _haptics = false;
   bool _reduceMotion = false;
   bool _dismissed = false;
 
   /// Whether the media is away from its place, held or still settling.
   bool get isActive => _offset != Offset.zero;
 
-  double get _distance => allowUpward ? _offset.dy.abs() : _offset.dy;
+  double get _verticalDistance => allowUpward ? _offset.dy.abs() : _offset.dy;
 
-  /// 0 while the media is in place, 1 once the backdrop is gone.
-  double get progress =>
-      (_distance / (_height * _fadeFraction)).clamp(0.0, 1.0);
+  /// 0 while the media is in place, 1 once the backdrop is gone. Both axes
+  /// count, so media caught mid-air by a drag along the other one never jumps.
+  double get progress => math
+      .max(
+        _verticalDistance / (_page.height * _fadeFraction),
+        _offset.dx / (_page.width * _fadeFraction),
+      )
+      .clamp(0.0, 1.0);
 
   double get backdropOpacity => 1 - progress;
 
@@ -70,17 +80,33 @@ class MediaDismissController extends ChangeNotifier {
   bool canStart(InteractivePopRoute<dynamic>? route) =>
       !_dismissed && route != null && route.canStartPop(InteractivePop.drop);
 
-  void start(BuildContext context, Offset position) {
+  /// Takes hold of the media at [position] for a drag along [axis].
+  ///
+  /// With [heroTakesOver] a shared-element flight carries dismissed media back
+  /// to where it was opened from, starting at its current position. Otherwise it
+  /// keeps going the way it was thrown while the page fades out. With [haptics]
+  /// there is a tactile tick once it has gone far enough to be dismissed.
+  void start(
+    BuildContext context,
+    Offset position, {
+    Axis axis = Axis.vertical,
+    bool heroTakesOver = false,
+    bool haptics = false,
+  }) {
     final route = InteractivePopRoute.maybeOf(context);
     if (route == null) return;
     _settle.stop();
     _route = route..startDrop();
-    _height = math.max(1, MediaQuery.sizeOf(context).height);
+    final size = MediaQuery.sizeOf(context);
+    _page = Size(math.max(1, size.width), math.max(1, size.height));
+    _axis = axis;
+    _heroTakesOver = heroTakesOver;
     _reduceMotion = ViewerMotion.reduceMotion(context);
     // Media caught while springing back keeps its grip point; moving it would
     // shift the picture.
     if (!isActive) _pivot = position;
     _crossedThreshold = false;
+    _haptics = haptics;
   }
 
   void update(Offset delta) {
@@ -88,39 +114,62 @@ class MediaDismissController extends ChangeNotifier {
     _offset += delta;
     if (!_crossedThreshold && _pastThreshold) {
       _crossedThreshold = true;
-      HapticFeedback.selectionClick();
+      if (_haptics) HapticFeedback.selectionClick();
+      if (_axis == Axis.horizontal) _dismiss(Offset.zero);
     }
     notifyListeners();
   }
 
-  bool get _pastThreshold => _distance > _height * commitFraction;
+  bool get _pastThreshold => switch (_axis) {
+    Axis.horizontal => _offset.dx >= ViewerMotion.swipeDistance,
+    Axis.vertical => _verticalDistance > _page.height * commitFraction,
+  };
 
   /// Lets go of the media. It either dismisses the page or springs back.
-  ///
-  /// With [heroTakesOver] a shared-element flight carries the picture back to
-  /// where it was opened from, starting at its current position. Otherwise it
-  /// keeps flying the way it was thrown while the page fades out.
-  void end(Velocity velocity, {bool heroTakesOver = false}) {
+  void end(Velocity velocity) {
     final route = _route;
     if (route == null || _dismissed) return;
     final speed = velocity.pixelsPerSecond;
     // Positive means away from the resting place.
-    final outward = allowUpward && _offset.dy < 0 ? -speed.dy : speed.dy;
+    final (distance, outward, fling) = switch (_axis) {
+      Axis.horizontal => (
+        _offset.dx,
+        speed.dx,
+        ViewerMotion.swipeFlingVelocity,
+      ),
+      Axis.vertical => (
+        _verticalDistance,
+        allowUpward && _offset.dy < 0 ? -speed.dy : speed.dy,
+        ViewerMotion.flingVelocity,
+      ),
+    };
     final commit =
-        route.isCurrent &&
-        _distance > 0 &&
-        (outward > ViewerMotion.flingVelocity ||
+        distance > 0 &&
+        (outward > fling ||
             (outward > -ViewerMotion.counterFlingVelocity && _pastThreshold));
-    if (!commit) {
+    if (commit && route.isCurrent) {
+      _dismiss(speed);
+    } else {
       _springBack(speed);
-      return;
     }
+  }
+
+  void _dismiss(Offset speed) {
+    final route = _route;
+    if (route == null || !route.isCurrent) return;
     _dismissed = true;
     route.commitDrop();
-    if (heroTakesOver || _reduceMotion) return;
-    final direction = _offset.dy < 0 ? -1.0 : 1.0;
+    if (_heroTakesOver || _reduceMotion) return;
     _settleFrom = _offset;
-    _settleTo = _offset + Offset(speed.dx * 0.1, direction * _height * 0.45);
+    _settleTo =
+        _offset +
+        switch (_axis) {
+          Axis.horizontal => Offset(_page.width * 0.4, speed.dy * 0.05),
+          Axis.vertical => Offset(
+            speed.dx * 0.1,
+            (_offset.dy < 0 ? -1 : 1) * _page.height * 0.45,
+          ),
+        };
     _settle
       ..value = 0
       ..animateTo(1, duration: _flyOutDuration, curve: Curves.easeOut);
@@ -193,6 +242,55 @@ class MediaDismissTransform extends StatelessWidget {
       child: child,
       builder: (context, child) =>
           Transform(transform: controller.transform, child: child),
+    );
+  }
+}
+
+/// Dismisses full-screen media with a short swipe to the right.
+///
+/// The media gives way to the finger at once and leaves on its own after
+/// [ViewerMotion.swipeDistance], so going back never takes a long
+/// swipe.
+class MediaSwipeBackDetector extends StatelessWidget {
+  const MediaSwipeBackDetector({
+    super.key,
+    required this.controller,
+    required this.canSwipe,
+    this.heroTakesOver = false,
+    this.haptics = false,
+    required this.child,
+  });
+
+  final MediaDismissController controller;
+
+  /// Checked when a swipe starts, so it may depend on state that does not
+  /// rebuild this widget.
+  final ValueGetter<bool> canSwipe;
+
+  /// See [MediaDismissController.start].
+  final bool heroTakesOver;
+  final bool haptics;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AxisDragDetector(
+      axis: Axis.horizontal,
+      canStart: (direction) =>
+          direction == AxisDirection.right &&
+          canSwipe() &&
+          controller.canStart(InteractivePopRoute.maybeOf(context)),
+      onStart: (_, position) => controller.start(
+        context,
+        position,
+        axis: Axis.horizontal,
+        heroTakesOver: heroTakesOver,
+        haptics: haptics,
+      ),
+      onUpdate: controller.update,
+      onEnd: controller.end,
+      onCancel: controller.cancel,
+      child: child,
     );
   }
 }

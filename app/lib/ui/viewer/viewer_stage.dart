@@ -74,12 +74,21 @@ class StageGeometry {
 
 /// Picks the stage a released drag comes to rest at. [velocity] is the finger's
 /// vertical speed in logical px/s, positive downwards (towards the media).
+///
+/// Full-screen media opens the comments full screen as well; the split view is
+/// a stop on the way back from there.
 ViewerStage settledStage({
   required ViewerStage from,
   required double position,
   required double velocity,
 }) {
   const threshold = 0.25;
+  if (from == ViewerStage.media) {
+    final opens =
+        velocity < -ViewerMotion.flingVelocity ||
+        (velocity <= ViewerMotion.flingVelocity && position > threshold);
+    return opens ? ViewerStage.comments : ViewerStage.media;
+  }
   final int target;
   if (velocity < -ViewerMotion.flingVelocity) {
     target = position.floor() + 1;

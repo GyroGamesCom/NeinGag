@@ -26,6 +26,7 @@ class PostCard extends StatefulWidget {
     super.key,
     required this.post,
     this.siblings,
+    this.loadMoreSiblings,
     this.onVote,
     this.onBlocked,
     this.onDeleted,
@@ -37,6 +38,10 @@ class PostCard extends StatefulWidget {
   /// The list this card belongs to, used to open the next post when swiping
   /// left in the post viewer.
   final List<Post>? siblings;
+
+  /// Loads the list's next page and returns the whole list. Lets the viewer
+  /// swipe on past the posts that are loaded already.
+  final Future<List<Post>> Function()? loadMoreSiblings;
   final Future<void> Function(Post post, int score)? onVote;
   final VoidCallback? onBlocked;
 
@@ -414,6 +419,7 @@ class _PostCardState extends State<PostCard> {
         builder: (_) => PostDetailPage(
           post: post,
           siblings: widget.siblings,
+          loadMoreSiblings: widget.loadMoreSiblings,
           initiallyExpanded: !post.isPoll,
           initialVideoPosition: position,
           heroTag: useMediaHero ? _mediaHeroTag : null,
@@ -455,6 +461,7 @@ class _PostCardState extends State<PostCard> {
         builder: (_) => PostDetailPage(
           post: post,
           siblings: widget.siblings,
+          loadMoreSiblings: widget.loadMoreSiblings,
           initiallyComments: true,
           initialVideoPosition: position,
         ),

@@ -286,6 +286,18 @@ void main() {
     expect(reloaded.swipeNextPost, isTrue);
   });
 
+  test('gesture haptics are off by default and persist', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsStore();
+    await settings.load();
+    expect(settings.gestureHaptics, isFalse);
+
+    await settings.setGestureHaptics(true);
+    final reloaded = SettingsStore();
+    await reloaded.load();
+    expect(reloaded.gestureHaptics, isTrue);
+  });
+
   test('follow-thread-on-reply is on by default and persists', () async {
     SharedPreferences.setMockInitialValues({});
     final settings = SettingsStore();

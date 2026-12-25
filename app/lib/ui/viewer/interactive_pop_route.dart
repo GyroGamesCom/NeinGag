@@ -11,8 +11,8 @@ enum InteractivePop {
   /// A swipe back. The page slides horizontally with the finger.
   slide,
 
-  /// The picture is being thrown away vertically. The page moves its content
-  /// itself; the route only has to let the previous page show through.
+  /// The picture is being thrown away. The page moves its content itself; the
+  /// route only has to let the previous page show through.
   drop,
 }
 
@@ -24,9 +24,6 @@ enum InteractivePop {
 /// page for exactly as long as it can be seen. A pop that does not come from a
 /// gesture keeps the route's regular reverse transition.
 mixin InteractivePopRoute<T> on PageRoute<T> {
-  /// How much of the page has to be swiped away before letting go closes it.
-  static const slideCommitFraction = 0.38;
-
   /// Keeps the route a hair away from "completed" while a picture is dragged.
   /// Only an unfinished transition makes the navigator paint what is below,
   /// and the difference is far too small to be seen.
@@ -50,9 +47,6 @@ mixin InteractivePopRoute<T> on PageRoute<T> {
   /// back from the same gesture can be caught again mid-air.
   bool canStartPop(InteractivePop gesture) =>
       isCurrent && (_gesture.value == gesture || popGestureEnabled);
-
-  /// How far the page has been swiped away, from 0 to 1.
-  double get slideProgress => 1 - (controller?.value ?? 1);
 
   void startSlide({bool reduceMotion = false}) {
     assert(canStartPop(InteractivePop.slide));
@@ -190,6 +184,11 @@ class InteractivePopTransition extends StatelessWidget {
     end: Offset.zero,
   );
 
+  /// Rounds the left corners like the screen's own as soon as the page leaves
+  /// its place.
+  static double _cornerRadius(double value) =>
+      32 * ((1 - value) * 10).clamp(0.0, 1.0);
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<InteractivePop>(
@@ -203,11 +202,24 @@ class InteractivePopTransition extends StatelessWidget {
             position: sliding
                 ? animation.drive(_slide)
                 : const AlwaysStoppedAnimation(Offset.zero),
-            child: builder(
-              context,
-              sliding ? kAlwaysCompleteAnimation : animation,
-              gesture,
-              child!,
+            child: AnimatedBuilder(
+              animation: animation,
+              builder: (context, page) {
+                final radius = sliding ? _cornerRadius(animation.value) : 0.0;
+                return ClipRRect(
+                  clipBehavior: radius > 0 ? Clip.antiAlias : Clip.none,
+                  borderRadius: BorderRadius.horizontal(
+                    left: Radius.circular(radius),
+                  ),
+                  child: page,
+                );
+              },
+              child: builder(
+                context,
+                sliding ? kAlwaysCompleteAnimation : animation,
+                gesture,
+                child!,
+              ),
             ),
           ),
         );
@@ -222,7 +234,9 @@ class _SlideBackdropPainter extends CustomPainter {
   _SlideBackdropPainter(this.animation, {required this.active})
     : super(repaint: animation);
 
-  static const _shadowWidth = 24.0;
+  static final _shadow = Paint()
+    ..color = const Color(0x59000000)
+    ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 14);
 
   final Animation<double> animation;
   final bool active;
@@ -232,22 +246,19 @@ class _SlideBackdropPainter extends CustomPainter {
     final value = animation.value;
     if (!active || value >= 1 || value <= 0) return;
     final edge = size.width * (1 - value);
+    final radius = InteractivePopTransition._cornerRadius(value);
     canvas.drawRect(
-      Rect.fromLTWH(0, 0, edge, size.height),
+      // The previous page also shows through the corners cut off the page.
+      Rect.fromLTWH(0, 0, edge + radius, size.height),
       Paint()..color = Color.fromRGBO(0, 0, 0, 0.32 * value),
     );
-    final shadow = Rect.fromLTWH(
-      edge - _shadowWidth,
-      0,
-      _shadowWidth,
-      size.height,
-    );
-    canvas.drawRect(
-      shadow,
-      Paint()
-        ..shader = const LinearGradient(
-          colors: [Color(0x00000000), Color(0x40000000)],
-        ).createShader(shadow),
+    canvas.drawRRect(
+      RRect.fromRectAndCorners(
+        Rect.fromLTWH(edge, 0, size.width, size.height),
+        topLeft: Radius.circular(radius),
+        bottomLeft: Radius.circular(radius),
+      ),
+      _shadow,
     );
   }
 

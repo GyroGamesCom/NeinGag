@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
@@ -118,6 +120,7 @@ class GagVideoPlayer extends StatefulWidget {
     this.backgroundColor = Colors.black,
     this.surfaceBuilder,
     this.controlsBuilder,
+    this.controlsOverlap,
   });
 
   final String url;
@@ -128,6 +131,11 @@ class GagVideoPlayer extends StatefulWidget {
   final bool soundEnabled;
   final bool loop;
   final bool showControls;
+
+  /// How far the controls lie over the picture instead of below it, from 0 to
+  /// 1. Full screen lays them over it, so the picture has the whole page and
+  /// does not move when they come and go.
+  final Animation<double>? controlsOverlap;
   final String? fallbackImageUrl;
   final Duration? initialPosition;
 
@@ -286,9 +294,11 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
   Widget build(BuildContext context) {
     final controller = _controller;
     final ready = !_failed && _initialized && controller != null;
-    return Column(
+    return CustomMultiChildLayout(
+      delegate: _PlayerLayout(widget.controlsOverlap),
       children: [
-        Expanded(
+        LayoutId(
+          id: _PlayerSlot.surface,
           child: ready
               ? _surface(_video(controller), _playButton(controller))
               : _surface(
@@ -300,7 +310,8 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
                         ),
                 ),
         ),
-        if (ready && widget.showControls) _controlBar(controller),
+        if (ready && widget.showControls)
+          LayoutId(id: _PlayerSlot.controls, child: _controlBar(controller)),
       ],
     );
   }
@@ -342,28 +353,7 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
       valueListenable: controller,
       builder: (context, value, _) {
         if (value.isPlaying) return const SizedBox.shrink();
-        return Center(
-          child: Semantics(
-            button: true,
-            label: 'Play',
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _togglePlay,
-              child: Container(
-                decoration: const BoxDecoration(
-                  color: Colors.black45,
-                  shape: BoxShape.circle,
-                ),
-                padding: const EdgeInsets.all(16),
-                child: const Icon(
-                  Icons.play_arrow,
-                  color: Colors.white,
-                  size: 44,
-                ),
-              ),
-            ),
-          ),
-        );
+        return PausedPlayButton(onTap: _togglePlay);
       },
     );
   }
@@ -511,6 +501,70 @@ class GagVideoPlayerState extends State<GagVideoPlayer> {
       },
     );
     return ColoredBox(color: widget.backgroundColor, child: controls);
+  }
+}
+
+enum _PlayerSlot { surface, controls }
+
+/// Puts the controls at the bottom and gives the surface the rest, plus as much
+/// of the space behind the controls as [overlap] says.
+class _PlayerLayout extends MultiChildLayoutDelegate {
+  _PlayerLayout(this.overlap) : super(relayout: overlap);
+
+  final Animation<double>? overlap;
+
+  @override
+  void performLayout(Size size) {
+    var reserved = 0.0;
+    if (hasChild(_PlayerSlot.controls)) {
+      final height = layoutChild(
+        _PlayerSlot.controls,
+        BoxConstraints.tightFor(width: size.width),
+      ).height;
+      positionChild(_PlayerSlot.controls, Offset(0, size.height - height));
+      reserved = height * (1 - (overlap?.value ?? 0).clamp(0.0, 1.0));
+    }
+    layoutChild(
+      _PlayerSlot.surface,
+      BoxConstraints.tightFor(
+        width: size.width,
+        height: math.max(0, size.height - reserved),
+      ),
+    );
+    positionChild(_PlayerSlot.surface, Offset.zero);
+  }
+
+  @override
+  bool shouldRelayout(_PlayerLayout oldDelegate) =>
+      oldDelegate.overlap != overlap;
+}
+
+/// The large play button in the middle of something that is paused.
+class PausedPlayButton extends StatelessWidget {
+  const PausedPlayButton({super.key, required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Semantics(
+        button: true,
+        label: 'Play',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            decoration: const BoxDecoration(
+              color: Colors.black45,
+              shape: BoxShape.circle,
+            ),
+            padding: const EdgeInsets.all(16),
+            child: const Icon(Icons.play_arrow, color: Colors.white, size: 44),
+          ),
+        ),
+      ),
+    );
   }
 }
 

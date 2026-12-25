@@ -39,13 +39,25 @@ void main() {
     expect(settled(ViewerStage.split, 0.9, 0), ViewerStage.split);
     expect(settled(ViewerStage.split, 0.7, 0), ViewerStage.media);
     expect(settled(ViewerStage.split, 1.3, 0), ViewerStage.comments);
-    expect(settled(ViewerStage.media, 1.8, 0), ViewerStage.comments);
 
     // A flick needs no distance, and a flick back wins over it.
-    expect(settled(ViewerStage.media, 0.05, -1500), ViewerStage.split);
     expect(settled(ViewerStage.split, 1.6, 1500), ViewerStage.split);
     expect(settled(ViewerStage.comments, 1.95, 1500), ViewerStage.split);
-    expect(settled(ViewerStage.media, 0, 1500), ViewerStage.media);
+  });
+
+  test('full-screen media skips the split view on the way up', () {
+    ViewerStage settled(double position, double velocity) => settledStage(
+      from: ViewerStage.media,
+      position: position,
+      velocity: velocity,
+    );
+
+    expect(settled(0.2, 0), ViewerStage.media);
+    expect(settled(0.3, 0), ViewerStage.comments);
+    expect(settled(1.1, 0), ViewerStage.comments);
+    expect(settled(0.05, -1500), ViewerStage.comments);
+    expect(settled(0, 1500), ViewerStage.media);
+    expect(settled(1.8, 1500), ViewerStage.media);
   });
 
   test('the next post skips posts without media', () {

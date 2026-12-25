@@ -8,13 +8,24 @@ import 'viewer_motion.dart';
 /// Makes a page closable by swiping it to the right from anywhere, not just
 /// from the screen's edge.
 ///
+/// The page follows the finger at first and slides off on its own after
+/// [ViewerMotion.swipeDistance], so going back never takes a long swipe.
+///
 /// Does nothing when the page is not on an [InteractivePopRoute] or cannot be
 /// popped right now.
 class SwipeBackArea extends StatefulWidget {
-  const SwipeBackArea({super.key, this.canSwipe, required this.child});
+  const SwipeBackArea({
+    super.key,
+    this.canSwipe,
+    this.haptics = false,
+    required this.child,
+  });
 
   /// Lets the page keep horizontal drags for itself, e.g. to pan a picture.
   final ValueGetter<bool>? canSwipe;
+
+  /// Whether to give a tactile tick once the swipe has gone far enough.
+  final bool haptics;
   final Widget child;
 
   @override
@@ -23,7 +34,13 @@ class SwipeBackArea extends StatefulWidget {
 
 class _SwipeBackAreaState extends State<SwipeBackArea> {
   InteractivePopRoute<dynamic>? _route;
-  bool _crossedThreshold = false;
+
+  /// How far the finger has gone since the swipe began.
+  Offset _travelled = Offset.zero;
+
+  /// How fast a page that leaves on its own sets off, in page widths per
+  /// second: about as fast as the finger was moving it.
+  static const _leaveVelocity = 1.5;
 
   double get _width => context.size?.width ?? 1;
 
@@ -39,7 +56,7 @@ class _SwipeBackAreaState extends State<SwipeBackArea> {
       (_route?.canStartPop(InteractivePop.slide) ?? false);
 
   void _start(AxisDirection direction, Offset position) {
-    _crossedThreshold = false;
+    _travelled = Offset.zero;
     _route?.startSlide(reduceMotion: ViewerMotion.reduceMotion(context));
   }
 
@@ -47,26 +64,33 @@ class _SwipeBackAreaState extends State<SwipeBackArea> {
     final route = _route;
     if (route == null) return;
     route.updateSlide(delta.dx / _width);
-    if (!_crossedThreshold && _pastThreshold(route)) {
-      _crossedThreshold = true;
-      HapticFeedback.selectionClick();
+    _travelled += delta;
+    // A scroll that merely began sideways is not a swipe back.
+    if (_travelled.dx < ViewerMotion.swipeDistance ||
+        _travelled.dx <= _travelled.dy.abs() ||
+        !route.isCurrent) {
+      return;
     }
+    if (widget.haptics) HapticFeedback.selectionClick();
+    _close(route, _leaveVelocity);
+  }
+
+  void _close(InteractivePopRoute<dynamic> route, double velocity) {
+    // The keyboard would otherwise outlive the page it belongs to.
+    FocusManager.instance.primaryFocus?.unfocus();
+    route.endSlide(commit: true, velocity: velocity);
   }
 
   void _end(Velocity velocity) {
     final route = _route;
     if (route == null) return;
     final dx = velocity.pixelsPerSecond.dx;
-    final commit =
-        dx > ViewerMotion.flingVelocity ||
-        (dx > -ViewerMotion.counterFlingVelocity && _pastThreshold(route));
-    // The keyboard would otherwise outlive the page it belongs to.
-    if (commit) FocusManager.instance.primaryFocus?.unfocus();
-    route.endSlide(commit: commit, velocity: dx / _width);
+    if (dx > ViewerMotion.swipeFlingVelocity && _travelled.dx > 0) {
+      _close(route, dx / _width);
+    } else {
+      route.endSlide(commit: false, velocity: dx / _width);
+    }
   }
-
-  bool _pastThreshold(InteractivePopRoute<dynamic> route) =>
-      route.slideProgress > InteractivePopRoute.slideCommitFraction;
 
   @override
   Widget build(BuildContext context) {

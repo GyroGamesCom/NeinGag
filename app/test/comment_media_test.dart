@@ -5,8 +5,11 @@ import 'package:neingag/core/settings.dart';
 import 'package:neingag/models/models.dart';
 import 'package:neingag/state/app_state.dart';
 import 'package:neingag/ui/comment_media_page.dart';
+import 'package:neingag/ui/media_player.dart';
 import 'package:neingag/ui/viewer/zoomable_media.dart';
 import 'package:provider/provider.dart';
+
+import 'fake_video_platform.dart';
 
 class _FakeAppState extends AppState {
   final SettingsStore _settings = SettingsStore();
@@ -15,7 +18,7 @@ class _FakeAppState extends AppState {
   SettingsStore get settings => _settings;
 }
 
-Comment mediaComment({String? animated}) {
+Comment mediaComment({String? animated, String? video}) {
   return Comment.fromJson({
     'commentId': 'c_media',
     'text': '',
@@ -31,6 +34,7 @@ Comment mediaComment({String? animated}) {
             'height': 360,
           },
           if (animated != null) 'animated': {'url': animated},
+          if (video != null) 'video': {'url': video},
         },
       },
     ],
@@ -155,14 +159,15 @@ void main() {
       await tester.pump();
     }
 
-    Future<void> openMedia(WidgetTester tester) async {
+    Future<void> openMedia(WidgetTester tester, [Comment? comment]) async {
       await tester.pumpWidget(
         ChangeNotifierProvider<AppState>.value(
           value: _FakeAppState(),
           child: MaterialApp(
             home: Builder(
               builder: (context) => TextButton(
-                onPressed: () => openCommentMedia(context, mediaComment()),
+                onPressed: () =>
+                    openCommentMedia(context, comment ?? mediaComment()),
                 child: const Text('thread'),
               ),
             ),
@@ -189,6 +194,93 @@ void main() {
         expect(find.text('thread'), findsOneWidget);
       });
     }
+
+    Future<void> doubleTap(WidgetTester tester) async {
+      await tester.tapAt(const Offset(400, 300));
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(const Offset(400, 300));
+      await settle(tester);
+    }
+
+    double opacityOf(WidgetTester tester, Finder finder) => tester
+        .widget<AnimatedOpacity>(
+          find.ancestor(of: finder, matching: find.byType(AnimatedOpacity)),
+        )
+        .opacity;
+
+    testWidgets('a tap shows and hides the close button', (tester) async {
+      await openMedia(tester);
+      final close = find.byTooltip('Close');
+      expect(opacityOf(tester, close), 0);
+
+      await tester.tapAt(const Offset(400, 300));
+      await settle(tester);
+      expect(opacityOf(tester, close), 1);
+
+      await tester.tapAt(const Offset(400, 300));
+      await settle(tester);
+      expect(opacityOf(tester, close), 0);
+    });
+
+    testWidgets('a GIF with a video version behaves like a video', (
+      tester,
+    ) async {
+      FakeVideoPlatform.install();
+      await openMedia(
+        tester,
+        mediaComment(
+          animated: 'https://example.com/a.gif',
+          video: 'https://example.com/a.mp4',
+        ),
+      );
+      final player = tester.state<GagVideoPlayerState>(
+        find.byType(GagVideoPlayer),
+      );
+      expect(player.isPlaying, isTrue);
+      expect(opacityOf(tester, find.byType(Slider)), 0);
+      expect(opacityOf(tester, find.byTooltip('Close')), 0);
+
+      for (final playing in [false, true]) {
+        await doubleTap(tester);
+        expect(player.isPlaying, playing);
+        expect(opacityOf(tester, find.byType(Slider)), 0);
+      }
+
+      await tester.tapAt(const Offset(400, 200));
+      await settle(tester);
+      expect(opacityOf(tester, find.byType(Slider)), 1);
+      expect(opacityOf(tester, find.byTooltip('Close')), 1);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 500));
+    });
+
+    testWidgets('a GIF without a video version can be paused as well', (
+      tester,
+    ) async {
+      await openMedia(
+        tester,
+        mediaComment(animated: 'https://example.com/a.gif'),
+      );
+      bool animates() => TickerMode.valuesOf(
+        tester.element(find.byType(CachedNetworkImage).first),
+      ).enabled;
+      expect(animates(), isTrue);
+
+      for (final playing in [false, true]) {
+        await doubleTap(tester);
+        expect(animates(), playing);
+        expect(
+          find.byIcon(Icons.play_arrow),
+          playing ? findsNothing : findsOneWidget,
+        );
+        expect(opacityOf(tester, find.byTooltip('Close')), 0);
+      }
+      expect(
+        tester.state<ZoomableMediaState>(find.byType(ZoomableMedia)).view.scale,
+        1,
+      );
+    });
 
     testWidgets('a short drag keeps the media open', (tester) async {
       await openMedia(tester);

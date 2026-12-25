@@ -8,6 +8,22 @@ abstract final class ViewerMotion {
   /// the finger has travelled.
   static const flingVelocity = 650.0;
 
+  /// The same for swiping back. It is the most frequent gesture and a mistaken
+  /// one costs little, so a light flick is enough.
+  static const swipeFlingVelocity = 300.0;
+
+  /// How far such a swipe goes, on top of the touch slop, before it completes by
+  /// itself with the finger still down.
+  static const swipeDistance = 40.0;
+
+  /// The same for swiping to the next post. There is no way back to the post it
+  /// leaves, so it takes a clearly deliberate swipe.
+  static const nextPostDistance = 100.0;
+
+  /// How far a quick flick has to go to open the next post, and how fast.
+  static const nextPostFlingDistance = 50.0;
+  static const nextPostFlingVelocity = 700.0;
+
   /// Release speed back towards the start that cancels a gesture even when it
   /// already crossed its distance threshold.
   static const counterFlingVelocity = 250.0;

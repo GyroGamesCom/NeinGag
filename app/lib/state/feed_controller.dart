@@ -481,8 +481,28 @@ class FeedController extends ChangeNotifier {
   /// this cap leaves [didEnd] false so the next scroll keeps paging.
   static const _loadMoreRounds = 4;
 
-  Future<void> loadMore() async {
-    if (loadingMore || loading || didEnd) return;
+  Future<void>? _loadMoreTask;
+
+  /// Loads the next page. A call while one is loading waits for that one.
+  Future<void> loadMore() {
+    if (loadingMore) return _loadMoreTask ?? Future.value();
+    if (loading || didEnd) return Future.value();
+    return _loadMoreTask = _loadMore();
+  }
+
+  /// Loads until there are more [visiblePosts] and returns all of them. A page
+  /// can add none, e.g. one with nothing but videos in images-only mode.
+  Future<List<Post>> loadMoreVisible() async {
+    final before = visiblePosts().length;
+    for (var round = 0; round < _loadMoreRounds; round++) {
+      await loadMore();
+      if (loading || didEnd || loadMoreError != null) break;
+      if (visiblePosts().length > before) break;
+    }
+    return visiblePosts();
+  }
+
+  Future<void> _loadMore() async {
     loadingMore = true;
     loadMoreError = null;
     final generation = _generation;

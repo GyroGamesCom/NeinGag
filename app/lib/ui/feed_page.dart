@@ -248,6 +248,7 @@ class _FeedPageState extends State<FeedPage> {
               key: ValueKey(post.id),
               post: post,
               siblings: posts,
+              loadMoreSiblings: c.loadMoreVisible,
               onVote: c.vote,
               onBlocked: () {
                 c.reloadBlocks();

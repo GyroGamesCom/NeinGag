@@ -11,7 +11,7 @@ import 'media_player.dart';
 import 'viewer/axis_drag.dart';
 import 'viewer/interactive_pop_route.dart';
 import 'viewer/media_dismiss.dart';
-import 'viewer/swipe_back_area.dart';
+import 'viewer/viewer_chrome.dart';
 import 'viewer/viewer_image.dart';
 import 'viewer/zoomable_media.dart';
 
@@ -223,7 +223,10 @@ class CommentMediaThumbnail extends StatelessWidget {
 
 /// Fullscreen view of a comment's image or video.
 ///
-/// The media zooms in place. Throwing it up or down, or swiping the page to the
+/// It opens without anything over the media; a tap shows or hides the close
+/// button and a video's controls. GIFs behave like videos.
+///
+/// The media zooms in place. Throwing it up or down, or a short swipe to the
 /// right, returns to the comment it was opened from.
 class CommentMediaPage extends StatefulWidget {
   const CommentMediaPage({super.key, required this.comment});
@@ -243,6 +246,15 @@ class _CommentMediaPageState extends State<CommentMediaPage>
   );
   bool _zoomed = false;
 
+  /// Whether the close button and a video's controls are shown.
+  late bool _chromeShown = _chromeShownByDefault;
+
+  /// Whether a GIF without a video version is paused.
+  bool _gifPaused = false;
+
+  bool get _chromeShownByDefault =>
+      context.read<AppState>().settings.fullscreenOverlay;
+
   String get _imageUrl {
     if (widget.comment.mediaAnimatedUrl.isNotEmpty) {
       return widget.comment.mediaAnimatedUrl;
@@ -259,13 +271,21 @@ class _CommentMediaPageState extends State<CommentMediaPage>
     super.dispose();
   }
 
-  void _onZoomChanged(bool zoomed) => _zoomed = zoomed;
+  void _onZoomChanged(bool zoomed) => setState(() {
+    _zoomed = zoomed;
+    _chromeShown = !zoomed && _chromeShownByDefault;
+  });
+
+  void _toggleChrome() => setState(() => _chromeShown = !_chromeShown);
+
+  void _toggleGif() => setState(() => _gifPaused = !_gifPaused);
 
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<AppState>().settings;
-    final showVideo =
-        widget.comment.hasVideo && widget.comment.mediaAnimatedUrl.isEmpty;
+    // The button stays on for screen readers.
+    final chromeVisible =
+        _chromeShown || MediaQuery.accessibleNavigationOf(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
     return AnimatedBuilder(
       animation: _dismiss,
@@ -276,14 +296,20 @@ class _CommentMediaPageState extends State<CommentMediaPage>
             : SystemUiOverlayStyle.dark,
         child: child!,
       ),
-      child: SwipeBackArea(
+      child: MediaSwipeBackDetector(
+        controller: _dismiss,
         canSwipe: () => !_zoomed,
+        haptics: settings.gestureHaptics,
         child: AxisDragDetector(
           axis: Axis.vertical,
           canStart: (_) =>
               !_zoomed &&
               _dismiss.canStart(InteractivePopRoute.maybeOf(context)),
-          onStart: (_, position) => _dismiss.start(context, position),
+          onStart: (_, position) => _dismiss.start(
+            context,
+            position,
+            haptics: settings.gestureHaptics,
+          ),
           onUpdate: _dismiss.update,
           onEnd: _dismiss.end,
           onCancel: _dismiss.cancel,
@@ -303,12 +329,27 @@ class _CommentMediaPageState extends State<CommentMediaPage>
                 ),
                 MediaDismissTransform(
                   controller: _dismiss,
-                  child: showVideo ? _video(settings) : _image(settings),
+                  // Most GIFs come with a video version, which can be paused
+                  // and scrubbed.
+                  child: widget.comment.hasVideo
+                      ? _video(settings, chromeVisible)
+                      : _image(settings),
                 ),
                 Positioned(
                   top: 0,
                   left: 0,
-                  child: SafeArea(child: _fading(_closeButton())),
+                  child: SafeArea(
+                    child: _fading(
+                      IgnorePointer(
+                        ignoring: !chromeVisible,
+                        child: AnimatedOpacity(
+                          opacity: chromeVisible ? 1 : 0,
+                          duration: const Duration(milliseconds: 160),
+                          child: _closeButton(),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -344,23 +385,38 @@ class _CommentMediaPageState extends State<CommentMediaPage>
   }
 
   Widget _image(SettingsStore settings) {
+    final isGif = widget.comment.mediaAnimatedUrl.isNotEmpty;
     return Semantics(
       container: true,
       image: true,
       label: 'Comment image',
       child: ZoomableMedia(
         doubleTapToZoom: settings.doubleTapFullscreen,
+        onDoubleTap: isGif ? _toggleGif : null,
+        onTap: _toggleChrome,
         onZoomChanged: _onZoomChanged,
-        child: ViewerImage(url: _imageUrl, previewUrl: widget.comment.mediaUrl),
+        overlay: _gifPaused ? PausedPlayButton(onTap: _toggleGif) : null,
+        // Animated images stand still while tickers are off.
+        child: TickerMode(
+          enabled: !_gifPaused,
+          child: ViewerImage(
+            url: _imageUrl,
+            previewUrl: widget.comment.mediaUrl,
+          ),
+        ),
       ),
     );
   }
 
-  Widget _video(SettingsStore settings) {
-    final fallback = widget.comment.mediaUrl;
+  Widget _video(SettingsStore settings, bool chromeVisible) {
+    final gif = widget.comment.mediaAnimatedUrl;
+    // A GIF was already playing in the thread and carries on until the video is
+    // ready.
+    final fallback = gif.isNotEmpty ? gif : widget.comment.mediaUrl;
     return GagVideoPlayer(
       key: _videoKey,
       url: widget.comment.mediaVideoUrl,
+      loop: gif.isNotEmpty,
       soundEnabled: settings.playVideoSound,
       onToggleSound: settings.imagesOnlyFeed
           ? null
@@ -373,14 +429,15 @@ class _CommentMediaPageState extends State<CommentMediaPage>
       feedMode: true,
       backgroundColor: Colors.transparent,
       surfaceBuilder: (context, picture, overlay) => ZoomableMedia(
-        doubleTapToZoom: settings.doubleTapFullscreen,
-        onTap: () => _videoKey.currentState?.togglePlay(),
+        onDoubleTap: () => _videoKey.currentState?.togglePlay(),
+        onTap: _toggleChrome,
         onZoomChanged: _onZoomChanged,
         overlay: overlay,
         child: picture,
       ),
+      controlsOverlap: kAlwaysCompleteAnimation,
       controlsBuilder: (context, controls) =>
-          _fading(SafeArea(top: false, child: controls)),
+          _fading(ViewerVideoControls(visible: chromeVisible, child: controls)),
     );
   }
 }

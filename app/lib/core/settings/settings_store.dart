@@ -43,6 +43,7 @@ class SettingsStore extends ChangeNotifier {
   static const _kDoubleTapFullscreen = 'setting_double_tap_fullscreen';
   static const _kFullscreenOverlay = 'setting_fullscreen_overlay';
   static const _kSwipeNextPost = 'setting_swipe_next_post';
+  static const _kGestureHaptics = 'setting_gesture_haptics';
   static const _kFollowThreadOnReply = 'setting_follow_thread_on_reply';
   static const _kNestSubReplies = 'setting_nest_sub_replies';
   static const _kPullToRefresh = 'setting_pull_to_refresh';
@@ -122,6 +123,9 @@ class SettingsStore extends ChangeNotifier {
   /// Off by default: a horizontal drag is also how zoomed photos are panned,
   /// so the gesture is opt-in.
   bool swipeNextPost = false;
+
+  /// Tactile feedback while swiping and dragging in the post viewer.
+  bool gestureHaptics = false;
 
   /// Follow the comment thread when posting a comment or reply, matching the
   /// 9GAG "Follow thread on reply" setting (on by default there).
@@ -293,6 +297,7 @@ class SettingsStore extends ChangeNotifier {
     doubleTapFullscreen = prefs.getBool(_kDoubleTapFullscreen) ?? true;
     fullscreenOverlay = prefs.getBool(_kFullscreenOverlay) ?? false;
     swipeNextPost = prefs.getBool(_kSwipeNextPost) ?? false;
+    gestureHaptics = prefs.getBool(_kGestureHaptics) ?? false;
     followThreadOnReply = prefs.getBool(_kFollowThreadOnReply) ?? true;
     nestSubReplies = prefs.getBool(_kNestSubReplies) ?? true;
     pullToRefresh = prefs.getBool(_kPullToRefresh) ?? true;
@@ -513,6 +518,13 @@ class SettingsStore extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kSwipeNextPost, value);
+  }
+
+  Future<void> setGestureHaptics(bool value) async {
+    gestureHaptics = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kGestureHaptics, value);
   }
 
   Future<void> setFollowThreadOnReply(bool value) async {

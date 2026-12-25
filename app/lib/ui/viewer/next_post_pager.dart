@@ -1,11 +1,15 @@
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'axis_drag.dart';
 import 'viewer_motion.dart';
 
-/// Slides the media to the next post with a left drag.
+/// Slides the media to the next post with a swipe to the left.
+///
+/// The media follows the finger at first and moves on by itself after
+/// [ViewerMotion.nextPostDistance].
 ///
 /// Only forward: dragging right belongs to the page's swipe back. Where there
 /// is no next post the media gives a little and springs back, so the swipe is
@@ -16,6 +20,8 @@ class NextPostPager extends StatefulWidget {
     required this.enabled,
     required this.next,
     required this.onNext,
+    this.onEnd,
+    this.haptics = false,
     required this.child,
   });
 
@@ -29,15 +35,56 @@ class NextPostPager extends StatefulWidget {
   /// Called once the preview is fully in place. The parent then swaps [child]
   /// for the real next post.
   final VoidCallback onNext;
+
+  /// Called after a swipe that found no next post.
+  final VoidCallback? onEnd;
+
+  /// Whether to give a tactile tick once the swipe has gone far enough.
+  final bool haptics;
   final Widget child;
 
   @override
-  State<NextPostPager> createState() => _NextPostPagerState();
+  State<NextPostPager> createState() => NextPostPagerState();
 }
 
-class _NextPostPagerState extends State<NextPostPager>
+/// Lets a swipe that starts on [child] move [pager]'s media to the next post,
+/// for what is shown next to the media and belongs to the same post.
+class NextPostSwipeArea extends StatelessWidget {
+  const NextPostSwipeArea({
+    super.key,
+    required this.pager,
+    required this.enabled,
+    required this.child,
+  });
+
+  final GlobalKey<NextPostPagerState> pager;
+
+  /// Checked when a drag starts, on top of the pager's own
+  /// [NextPostPager.enabled].
+  final ValueGetter<bool> enabled;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AxisDragDetector(
+      axis: Axis.horizontal,
+      canStart: (direction) =>
+          enabled() && (pager.currentState?._canStart(direction) ?? false),
+      onStart: (direction, position) =>
+          pager.currentState?._start(direction, position),
+      onUpdate: (delta) => pager.currentState?._update(delta),
+      onEnd: (velocity) => pager.currentState?._end(velocity),
+      onCancel: () => pager.currentState?._cancel(),
+      child: child,
+    );
+  }
+}
+
+class NextPostPagerState extends State<NextPostPager>
     with SingleTickerProviderStateMixin {
-  static const _commitFraction = 0.35;
+  /// How fast the media sets off when it moves on by itself, in widths per
+  /// second: about as fast as the finger was moving it.
+  static const _leaveVelocity = 1.5;
 
   /// Keeps two pictures from looking like one while they move.
   static const _gap = 16.0;
@@ -47,6 +94,12 @@ class _NextPostPagerState extends State<NextPostPager>
   );
   double _width = 1;
   double _dragged = 0;
+
+  /// How far the finger has gone since the swipe began.
+  Offset _travelled = Offset.zero;
+
+  /// Whether the media still follows the finger that is down.
+  bool _held = false;
 
   /// Set while a released page is on its way out.
   bool _leaving = false;
@@ -68,30 +121,54 @@ class _NextPostPagerState extends State<NextPostPager>
     if (_leaving) _arrive();
     _offset.stop();
     _dragged = _offset.value;
+    _travelled = Offset.zero;
+    _held = true;
   }
 
   void _update(Offset delta) {
+    if (!_held) return;
+    _travelled += delta;
     _dragged = math.min(0, _dragged + delta.dx);
     _offset.value = widget.next != null
         ? _dragged
         : -ViewerMotion.rubberBand(-_dragged, _width);
+    if (widget.next != null &&
+        -_travelled.dx >= ViewerMotion.nextPostDistance &&
+        -_travelled.dx > _travelled.dy.abs()) {
+      if (widget.haptics) HapticFeedback.selectionClick();
+      _leave(-_leaveVelocity * _width);
+    }
   }
 
   void _end(Velocity velocity) {
+    if (!_held) return;
     final dx = velocity.pixelsPerSecond.dx;
-    final commit =
-        widget.next != null &&
-        (dx < -ViewerMotion.flingVelocity ||
-            (dx < ViewerMotion.counterFlingVelocity &&
-                -_dragged > _width * _commitFraction));
-    if (commit) {
-      _leaving = true;
-      _settle(-_pageExtent, dx).then((_) {
-        if (mounted && _leaving) _arrive();
-      });
+    if (widget.next == null) {
+      _return(0);
+      widget.onEnd?.call();
+    } else if (dx < -ViewerMotion.nextPostFlingVelocity &&
+        -_travelled.dx >= ViewerMotion.nextPostFlingDistance) {
+      _leave(dx);
     } else {
-      _settle(0, widget.next == null ? 0 : dx);
+      _return(dx);
     }
+  }
+
+  void _cancel() {
+    if (_held) _return(0);
+  }
+
+  void _leave(double velocity) {
+    _held = false;
+    _leaving = true;
+    _settle(-_pageExtent, velocity).then((_) {
+      if (mounted && _leaving) _arrive();
+    });
+  }
+
+  void _return(double velocity) {
+    _held = false;
+    _settle(0, velocity);
   }
 
   TickerFuture _settle(double to, double velocity) => _offset.animateWith(
@@ -118,7 +195,7 @@ class _NextPostPagerState extends State<NextPostPager>
       onStart: _start,
       onUpdate: _update,
       onEnd: _end,
-      onCancel: () => _settle(0, 0),
+      onCancel: _cancel,
       child: LayoutBuilder(
         builder: (context, constraints) {
           _width = math.max(1, constraints.maxWidth);

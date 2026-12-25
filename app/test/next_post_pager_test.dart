@@ -36,12 +36,18 @@ void main() {
 
     final finger = await tester.startGesture(const Offset(700, 300));
     await finger.moveBy(const Offset(-20, 0));
-    await finger.moveBy(const Offset(-400, 0));
+    await finger.moveBy(const Offset(-90, 0));
     await tester.pump();
-    expect(offset(tester), -400);
+    expect(offset(tester), -90);
     expect(find.text('next'), findsOneWidget);
     expect(moves, 0);
 
+    // A little further it moves on with the finger still down, once.
+    await finger.moveBy(const Offset(-15, 0));
+    await tester.pumpAndSettle();
+    expect(moves, 1);
+    expect(offset(tester), 0);
+    await finger.moveBy(const Offset(-200, 0));
     await finger.up();
     await tester.pumpAndSettle();
     expect(moves, 1);
@@ -51,7 +57,28 @@ void main() {
   testWidgets('a short drag springs back', (tester) async {
     await pumpPager(tester);
 
-    await tester.dragFrom(const Offset(700, 300), const Offset(-150, 0));
+    await tester.dragFrom(const Offset(700, 300), const Offset(-110, 0));
+    await tester.pumpAndSettle();
+
+    expect(moves, 0);
+    expect(offset(tester), 0);
+  });
+
+  testWidgets('a quick flick is enough', (tester) async {
+    await pumpPager(tester);
+
+    await tester.flingFrom(const Offset(700, 300), const Offset(-90, 0), 1000);
+    await tester.pumpAndSettle();
+
+    expect(moves, 1);
+  });
+
+  testWidgets('a slow or tiny flick is not', (tester) async {
+    await pumpPager(tester);
+
+    await tester.flingFrom(const Offset(700, 300), const Offset(-90, 0), 500);
+    await tester.pumpAndSettle();
+    await tester.flingFrom(const Offset(700, 300), const Offset(-50, 0), 1000);
     await tester.pumpAndSettle();
 
     expect(moves, 0);

@@ -161,8 +161,8 @@ void main() {
     ) async {
       await openViewer(tester);
 
-      final finger = await swipe(tester, 200);
-      expect(tester.getTopLeft(find.byKey(viewer)).dx, closeTo(200, 0.001));
+      final finger = await swipe(tester, 35);
+      expect(tester.getTopLeft(find.byKey(viewer)).dx, closeTo(35, 0.001));
       expect(find.text('feed'), findsOneWidget);
 
       // Not far enough: the page comes back.
@@ -172,18 +172,35 @@ void main() {
       expect(find.text('feed'), findsNothing);
     });
 
-    testWidgets('closes the page from past a good third of the way', (
+    testWidgets('a short swipe closes the page with the finger still down', (
       tester,
     ) async {
       await openViewer(tester);
 
-      final finger = await swipe(tester, 400);
+      final finger = await swipe(tester, 45);
       expect(find.byKey(viewer), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.byKey(viewer), findsNothing);
+      expect(find.text('feed'), findsOneWidget);
+
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(find.text('feed'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a scroll that began sideways does not close the page', (
+      tester,
+    ) async {
+      await openViewer(tester);
+
+      final finger = await tester.startGesture(const Offset(100, 300));
+      await finger.moveBy(const Offset(20, 0));
+      await finger.moveBy(const Offset(50, 80));
       await finger.up();
       await tester.pumpAndSettle();
 
-      expect(find.byKey(viewer), findsNothing);
-      expect(find.text('feed'), findsOneWidget);
+      expect(tester.getTopLeft(find.byKey(viewer)).dx, 0);
     });
 
     testWidgets('a flick closes the page after a short distance', (

@@ -65,6 +65,8 @@ void main() {
     Future<void> pumpMedia(
       WidgetTester tester, {
       bool doubleTapToZoom = true,
+      VoidCallback? onDoubleTap,
+      Widget? overlay,
       bool disableAnimations = false,
     }) {
       return tester.pumpWidget(
@@ -75,6 +77,8 @@ void main() {
                   .copyWith(disableAnimations: disableAnimations),
               child: ZoomableMedia(
                 doubleTapToZoom: doubleTapToZoom,
+                onDoubleTap: onDoubleTap,
+                overlay: overlay,
                 onTap: () => taps++,
                 onZoomChanged: zoomChanges.add,
                 child: const ColoredBox(color: Colors.blue),
@@ -133,6 +137,52 @@ void main() {
       expect(taps, 2);
       await tester.pump(const Duration(milliseconds: 300));
       expect(view(tester), ZoomView.rest);
+    });
+
+    testWidgets('a double-tap can do something else', (tester) async {
+      var doubleTaps = 0;
+      await pumpMedia(
+        tester,
+        doubleTapToZoom: false,
+        onDoubleTap: () => doubleTaps++,
+      );
+
+      await doubleTap(tester);
+
+      expect(doubleTaps, 1);
+      expect(taps, 0);
+      expect(view(tester), ZoomView.rest);
+    });
+
+    testWidgets('a tap right after one on the overlay does not count', (
+      tester,
+    ) async {
+      var overlayTaps = 0;
+      await pumpMedia(
+        tester,
+        onDoubleTap: () {},
+        overlay: Align(
+          alignment: Alignment.topLeft,
+          child: GestureDetector(
+            onTap: () => overlayTaps++,
+            child: const ColoredBox(
+              color: Colors.red,
+              child: SizedBox.square(dimension: 80),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tapAt(const Offset(40, 40));
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(const Offset(400, 300));
+      await tester.pump(kDoubleTapTimeout);
+      expect(overlayTaps, 1);
+      expect(taps, 0);
+
+      await tester.tapAt(const Offset(400, 300));
+      await tester.pump(kDoubleTapTimeout);
+      expect(taps, 1);
     });
 
     testWidgets('a pinch zooms, and one that shrinks springs back', (

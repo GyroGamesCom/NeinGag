@@ -196,6 +196,10 @@ class _ProfileFeedState extends State<ProfileFeed>
           return PostCard(
             post: post,
             siblings: _posts,
+            loadMoreSiblings: () async {
+              await _loadMore();
+              return _posts;
+            },
             trackSeen: false,
             onDeleted: () =>
                 setState(() => _posts.removeWhere((p) => p.id == post.id)),

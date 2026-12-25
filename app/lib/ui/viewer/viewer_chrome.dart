@@ -71,6 +71,54 @@ class ViewerTitleBar extends StatelessWidget {
   }
 }
 
+/// The controls of a full-screen video, laid over the bottom of its picture.
+///
+/// They come and go with the rest of the chrome. While they are hidden, touches
+/// go through to the picture.
+class ViewerVideoControls extends StatelessWidget {
+  const ViewerVideoControls({
+    super.key,
+    required this.visible,
+    this.fullScreen = 1,
+    required this.child,
+  });
+
+  final bool visible;
+
+  /// 1 in full screen, 0 where the controls sit below the picture and need
+  /// neither a shade nor room for the system's home indicator.
+  final double fullScreen;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    return IgnorePointer(
+      ignoring: !visible,
+      child: AnimatedOpacity(
+        opacity: visible ? 1 : 0,
+        duration: const Duration(milliseconds: 160),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.bottomCenter,
+              end: Alignment.topCenter,
+              colors: [
+                Colors.black.withValues(alpha: 0.6 * fullScreen),
+                Colors.transparent,
+              ],
+            ),
+          ),
+          child: Padding(
+            padding: EdgeInsets.only(bottom: safeBottom * fullScreen),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// How far a comments panel whose top edge is at [panelTop] has moved under the
 /// back button in the screen's corner, from 0 (clear of it) to 1.
 double viewerHeaderCollapse({

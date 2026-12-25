@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -8,7 +10,7 @@ import 'zoom_geometry.dart';
 /// A picture or video that can be enlarged where it is.
 ///
 /// It rests with the whole picture visible. A double-tap zooms to the tapped
-/// spot and back, a pinch works at any time, and a zoomed picture pans with one
+/// spot and back unless [onDoubleTap] is set, a pinch works at any time, and a zoomed picture pans with one
 /// finger but never past its own edges. At rest every one-finger drag is left
 /// to the page around it.
 class ZoomableMedia extends StatefulWidget {
@@ -17,6 +19,7 @@ class ZoomableMedia extends StatefulWidget {
     required this.child,
     this.overlay,
     this.onTap,
+    this.onDoubleTap,
     this.doubleTapToZoom = true,
     this.onZoomChanged,
   });
@@ -29,6 +32,9 @@ class ZoomableMedia extends StatefulWidget {
   final Widget? overlay;
 
   final VoidCallback? onTap;
+
+  /// What a double-tap does instead of zooming, whatever [doubleTapToZoom] says.
+  final VoidCallback? onDoubleTap;
 
   /// Off means a tap reacts at once, as nothing can follow it. Pinching works
   /// either way.
@@ -65,6 +71,11 @@ class ZoomableMediaState extends State<ZoomableMedia>
   Offset _lastFocal = Offset.zero;
   Offset _doubleTapPosition = Offset.zero;
 
+  /// Runs while a second tap would still make a double-tap with one that hit
+  /// the overlay, and whether the latest tap was such a second one.
+  Timer? _overlayTap;
+  bool _followsOverlayTap = false;
+
   /// Whether fingers are moving the picture right now.
   bool _held = false;
   bool _zoomed = false;
@@ -77,6 +88,7 @@ class ZoomableMediaState extends State<ZoomableMedia>
 
   @override
   void dispose() {
+    _overlayTap?.cancel();
     _motion.dispose();
     _view.dispose();
     super.dispose();
@@ -105,6 +117,26 @@ class ZoomableMediaState extends State<ZoomableMedia>
     if (zoomed == _zoomed) return;
     setState(() => _zoomed = zoomed);
     widget.onZoomChanged?.call(zoomed);
+  }
+
+  void _onOverlayPointerUp(PointerUpEvent event) {
+    _overlayTap?.cancel();
+    _overlayTap = Timer(kDoubleTapTimeout, () {});
+  }
+
+  /// The overlay reacts to the first tap of a double-tap, and may be gone by the
+  /// second one. That one must not count as a tap on the picture.
+  void _onTap() {
+    if (!_followsOverlayTap) widget.onTap?.call();
+  }
+
+  void _onDoubleTap() {
+    final onDoubleTap = widget.onDoubleTap;
+    if (onDoubleTap != null) {
+      onDoubleTap();
+    } else {
+      _toggleZoom(_doubleTapPosition);
+    }
   }
 
   void _toggleZoom(Offset focal) {
@@ -210,6 +242,7 @@ class ZoomableMediaState extends State<ZoomableMedia>
     final slop =
         MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? kTouchSlop;
     final overlay = widget.overlay;
+    final doubleTaps = widget.onDoubleTap != null || widget.doubleTapToZoom;
     final zoomLabel = _zoomed ? 'Zoom out' : 'Zoom in';
     return RawGestureDetector(
       gestures: {
@@ -235,41 +268,45 @@ class ZoomableMediaState extends State<ZoomableMedia>
               CustomSemanticsAction(label: zoomLabel): () =>
                   _toggleZoom(_region.center(Offset.zero)),
             },
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: widget.onTap,
-              onDoubleTapDown: widget.doubleTapToZoom
-                  ? (details) => _doubleTapPosition = details.localPosition
-                  : null,
-              onDoubleTap: widget.doubleTapToZoom
-                  ? () => _toggleZoom(_doubleTapPosition)
-                  : null,
-              child: ClipRect(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    _region = constraints.biggest;
-                    return ValueListenableBuilder<ZoomView>(
-                      valueListenable: _view,
-                      child: RepaintBoundary(
-                        key: _mediaKey,
-                        child: widget.child,
-                      ),
-                      builder: (context, view, child) {
-                        final geometry = _geometry;
-                        return Transform(
-                          transform: geometry.matrixOf(
-                            view.scale >= 1 ? geometry.clamp(view) : view,
-                          ),
-                          child: child,
-                        );
-                      },
-                    );
-                  },
+            // Not onTapDown: that only comes once a double-tap is ruled out.
+            child: Listener(
+              onPointerDown: (_) =>
+                  _followsOverlayTap = _overlayTap?.isActive ?? false,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onTap == null ? null : _onTap,
+                onDoubleTapDown: doubleTaps
+                    ? (details) => _doubleTapPosition = details.localPosition
+                    : null,
+                onDoubleTap: doubleTaps ? _onDoubleTap : null,
+                child: ClipRect(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      _region = constraints.biggest;
+                      return ValueListenableBuilder<ZoomView>(
+                        valueListenable: _view,
+                        child: RepaintBoundary(
+                          key: _mediaKey,
+                          child: widget.child,
+                        ),
+                        builder: (context, view, child) {
+                          final geometry = _geometry;
+                          return Transform(
+                            transform: geometry.matrixOf(
+                              view.scale >= 1 ? geometry.clamp(view) : view,
+                            ),
+                            child: child,
+                          );
+                        },
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
           ),
-          if (overlay != null) overlay,
+          if (overlay != null)
+            Listener(onPointerUp: _onOverlayPointerUp, child: overlay),
         ],
       ),
     );
