@@ -97,11 +97,13 @@ jobs:
           mkdir -p ~/.android
           printf '%s' "$KEYSTORE" | base64 --decode >~/.android/debug.keystore
 
+      # Without --no-pub: only then does Flutter leave the plugins that are just
+      # for tests out of a release build.
       - name: Build APKs
         working-directory: app
         run: |
-          flutter build apk --release --no-pub --target-platform android-arm,android-arm64
-          flutter build apk --release --no-pub --split-per-abi
+          flutter build apk --release --target-platform android-arm,android-arm64
+          flutter build apk --release --split-per-abi
 
       - name: Remove the signing key
         if: always()
