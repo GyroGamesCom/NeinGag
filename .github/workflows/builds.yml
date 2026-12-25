@@ -1,20 +1,86 @@
 name: Builds
 
+# A push to master with a new version in app/pubspec.yaml builds the Android and
+# iOS apps and publishes them as that version's release. Any other push stops
+# after the version check. A manual run builds both apps without releasing them;
+# they are attached to the run.
 on:
   push:
-    tags: ["v*"]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: builds-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: 3.47.8
 
 jobs:
-  android:
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - name: Look for a version that is not released yet
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' app/pubspec.yaml)
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=app/pubspec.yaml::Unexpected version '$VERSION'"
+            exit 1
+          fi
+          RELEASE=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if gh release view "v$VERSION" >/dev/null 2>error.txt; then
+              echo "v$VERSION is released already." >>"$GITHUB_STEP_SUMMARY"
+            elif grep -q 'release not found' error.txt; then
+              RELEASE=true
+              if ! grep -qF "## [$VERSION]" CHANGELOG.md; then
+                echo "::error file=CHANGELOG.md::Add a '## [$VERSION]' section before releasing it"
+                exit 1
+              fi
+              echo "Releasing v$VERSION." >>"$GITHUB_STEP_SUMMARY"
+            else
+              cat error.txt
+              exit 1
+            fi
+          fi
+          echo "version=$VERSION" >>"$GITHUB_OUTPUT"
+          echo "release=$RELEASE" >>"$GITHUB_OUTPUT"
+
+  android:
+    needs: version
+    if: needs.version.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # The certificate of every APK released so far. Android only installs an
+      # update that is signed with the same one.
+      SIGNER_SHA256: 33cf8203d63488382f47e7500d4c06d1b9d82701395d9ddaa87e160d350d953a
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore the signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::error::The ANDROID_KEYSTORE_BASE64 secret is missing"
+            exit 1
+          fi
+          mkdir -p ~/.android
+          printf '%s' "$KEYSTORE" | base64 --decode >~/.android/debug.keystore
+
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
@@ -22,50 +88,113 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.47.8
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
       - name: Build APKs
         working-directory: app
         run: |
-          flutter pub get
+          flutter pub get --enforce-lockfile
           flutter build apk --release --target-platform android-arm,android-arm64
           flutter build apk --release --split-per-abi
 
-      - name: Stage artifacts
-        working-directory: app
+      - name: Stage APKs
         run: |
-          VERSION=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)
-          mkdir -p ../dist/android
-          cp build/app/outputs/flutter-apk/app-release.apk "../dist/android/NeinGag-$VERSION-universal.apk"
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "../dist/android/NeinGag-$VERSION-arm64-v8a.apk"
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "../dist/android/NeinGag-$VERSION-armeabi-v7a.apk"
+          mkdir -p dist
+          APKS=app/build/app/outputs/flutter-apk
+          cp "$APKS/app-release.apk" "dist/NeinGag-$VERSION-universal.apk"
+          cp "$APKS/app-arm64-v8a-release.apk" "dist/NeinGag-$VERSION-arm64-v8a.apk"
+          cp "$APKS/app-armeabi-v7a-release.apk" "dist/NeinGag-$VERSION-armeabi-v7a.apk"
 
-      - uses: softprops/action-gh-release@v2
+      - name: Check the signature
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          for APK in dist/*.apk; do
+            if ! "$APKSIGNER" verify --print-certs "$APK" | grep -q "SHA-256 digest: $SIGNER_SHA256"; then
+              echo "::error::$APK is not signed with the release key"
+              exit 1
+            fi
+          done
+
+      - uses: actions/upload-artifact@v7
         with:
-          files: dist/android/*.apk
+          name: android
+          path: dist/*.apk
+          if-no-files-found: error
 
   ios:
+    needs: version
+    if: needs.version.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.47.8
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
       - name: Build unsigned IPA
         working-directory: app
         run: |
-          flutter pub get
+          flutter pub get --enforce-lockfile
           flutter build ios --release --no-codesign
-          VERSION=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)
-          mkdir -p ../dist/ios /tmp/ipa/Payload
-          cp -R build/ios/iphoneos/Runner.app /tmp/ipa/Payload/
-          (cd /tmp/ipa && zip -qry "$OLDPWD/../dist/ios/NeinGag-$VERSION-unsigned.ipa" Payload)
+          mkdir -p ../dist Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry "../dist/NeinGag-$VERSION-unsigned.ipa" Payload
 
-      - uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v7
         with:
-          files: dist/ios/*.ipa
+          name: ios
+          path: dist/*.ipa
+          if-no-files-found: error
+
+  release:
+    needs: [version, android, ios]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write checksums and release notes
+        run: |
+          (cd dist && sha256sum NeinGag-* >SHA256SUMS.txt && cat SHA256SUMS.txt)
+          awk -v heading="## [$VERSION]" '
+            index($0, "## [") == 1 { inside = index($0, heading) == 1; next }
+            inside
+          ' CHANGELOG.md >notes.md
+          cat >>notes.md <<NOTES
+
+          ### Downloads
+
+          **Android 7.0+**
+          - \`NeinGag-$VERSION-universal.apk\` — works on all ARM phones and tablets, pick this if unsure
+          - \`NeinGag-$VERSION-arm64-v8a.apk\` — 64-bit ARM (most phones since ~2017)
+          - \`NeinGag-$VERSION-armeabi-v7a.apk\` — older 32-bit ARM devices
+
+          **iOS 15.0+**
+          - \`NeinGag-$VERSION-unsigned.ipa\` — must be signed with your own Apple ID (Sideloadly, AltStore or Xcode)
+
+          Verify with \`SHA256SUMS.txt\`.
+          NOTES
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "NeinGag $VERSION" \
+            --notes-file notes.md

@@ -147,6 +147,17 @@ flutter build apk --debug
 adb install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
 
+## Releasing
+
+Raise `version` in `app/pubspec.yaml`, give that version its own section in
+`CHANGELOG.md` and push to `master`. The [`Builds`](.github/workflows/builds.yml)
+workflow then builds the APKs and the unsigned IPA and publishes them as a GitHub
+release with the changelog section as its notes. Pushes that keep the version
+release nothing; run the workflow by hand to get test builds without a release.
+
+The APKs are signed with the keystore in the `ANDROID_KEYSTORE_BASE64` repository
+secret. It must stay the same, or installed apps cannot be updated.
+
 ## Changelog
 
 Release notes are in [CHANGELOG.md](CHANGELOG.md).

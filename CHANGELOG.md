@@ -21,6 +21,8 @@ All notable changes to NeinGag are documented here. This project follows
   media, split and comments stages move with the drag as well, and dragging up
   from fullscreen media opens the comments full screen. Pictures and videos
   attached to comments close the same way.
+- Pushing a new version to `master` builds the Android and iOS apps on GitHub
+  Actions and publishes them as a release with its changelog notes.
 - “Gesture haptics” in Settings → Media: tactile feedback for the viewer's
   swipes and drags, off by default.
 - Floating thread controls: while the start of a long thread is scrolled away,
