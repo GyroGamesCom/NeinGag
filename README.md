@@ -116,15 +116,15 @@ Prebuilt binaries live in [`builds/`](builds/) — see
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| Android | [`NeinGag-1.4.0-universal.apk`](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.4.0/NeinGag-1.4.0-universal.apk) (38 MB, all ARM devices) · [arm64-v8a](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.4.0/NeinGag-1.4.0-arm64-v8a.apk) (21 MB) · [armeabi-v7a](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.4.0/NeinGag-1.4.0-armeabi-v7a.apk) (19 MB) | Android 7.0+ |
-| iOS | [`NeinGag-1.4.0-unsigned.ipa`](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.4.0/NeinGag-1.4.0-unsigned.ipa) — sign with Sideloadly/AltStore/Xcode | iOS 15.0+ |
+| Android | [`NeinGag-1.5.0-universal.apk`](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.5.0/NeinGag-1.5.0-universal.apk) (38 MB, all ARM devices) · [arm64-v8a](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.5.0/NeinGag-1.5.0-arm64-v8a.apk) (21 MB) · [armeabi-v7a](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.5.0/NeinGag-1.5.0-armeabi-v7a.apk) (19 MB) | Android 7.0+ |
+| iOS | [`NeinGag-1.5.0-unsigned.ipa`](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.5.0/NeinGag-1.5.0-unsigned.ipa) — sign with Sideloadly/AltStore/Xcode | iOS 15.0+ |
 
 **Android:** open the APK, allow "Install unknown apps" when asked, confirm.
 **iOS:** Apple does not allow unsigned apps, so the `.ipa` must be signed with
 your own Apple ID (Sideloadly, AltStore, or Xcode) — a free Apple ID signature
 lasts 7 days.
 
-Verify downloads with [`SHA256SUMS.txt`](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.4.0/SHA256SUMS.txt).
+Verify downloads with [`SHA256SUMS.txt`](https://github.com/GyroGamesCom/NeinGag/releases/download/v1.5.0/SHA256SUMS.txt).
 All downloads are hosted on the [Releases](https://github.com/GyroGamesCom/NeinGag/releases) page.
 
 ## Repository layout
