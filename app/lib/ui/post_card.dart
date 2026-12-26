@@ -13,6 +13,7 @@ import '../state/app_state.dart';
 import 'media_player.dart';
 import 'page_routes.dart';
 import 'post_card/actions_row.dart';
+import 'post_card/feed_follower.dart';
 import 'post_card/feed_poster.dart';
 import 'post_detail_page.dart';
 import 'post_media_hero.dart';
@@ -392,7 +393,35 @@ class _PostCardState extends State<PostCard> {
     }
   }
 
-  Future<void> _openDetail() async {
+  /// Opens the viewer at the media.
+  Future<void> _openDetail() {
+    // Still photos use a shared-element flight from the card to the viewer.
+    // Videos keep the plain animated hand-off so the feed and viewer surfaces
+    // stay mounted on the same live controller for the whole transition.
+    final useMediaHero = post.hasImage && !post.hasVideo;
+    return _openViewer(
+      transition: useMediaHero
+          ? PostDetailTransition.media
+          : PostDetailTransition.standard,
+      initiallyExpanded: !post.isPoll,
+      heroTag: useMediaHero ? _mediaHeroTag : null,
+    );
+  }
+
+  /// Opens the viewer at its comments stage. The media stays mounted but clipped
+  /// away, so the usual swipes (down to split, up to media, left for the next
+  /// post) reveal and control it exactly like the post viewer.
+  Future<void> _openComments() => _openViewer(
+    transition: PostDetailTransition.comments,
+    initiallyComments: true,
+  );
+
+  Future<void> _openViewer({
+    required PostDetailTransition transition,
+    bool initiallyExpanded = false,
+    bool initiallyComments = false,
+    Object? heroTag,
+  }) async {
     // A quick second tap must not stack another viewer on top of the first.
     if (_routeOpen) return;
     final app = context.read<AppState>();
@@ -402,78 +431,60 @@ class _PostCardState extends State<PostCard> {
     if (post.hasVideo) _pickedVideo = this;
     _routeOpen = true;
     // Do not pause here: the viewer attaches to this player's live controller,
-    // so the video keeps running frame-for-frame while the route changes.
+    // so the video keeps running frame-for-frame while the route changes. The
+    // comments stage hides the video, so there the viewer pauses it itself and
+    // resumes it once the media is visible again.
     final player = _videoKey.currentState;
     final wasPlaying = player?.isPlaying ?? false;
     final position = player?.position ?? Duration.zero;
 
-    // Still photos use a shared-element flight from the card to the viewer.
-    // Videos keep the plain animated hand-off so the feed and viewer surfaces
-    // stay mounted on the same live controller for the whole transition.
-    final useMediaHero = post.hasImage && !post.hasVideo;
-    await Navigator.of(context).push(
-      PostDetailRoute<void>(
-        transition: useMediaHero
-            ? PostDetailTransition.media
-            : PostDetailTransition.standard,
-        builder: (_) => PostDetailPage(
-          post: post,
-          siblings: widget.siblings,
-          loadMoreSiblings: widget.loadMoreSiblings,
-          initiallyExpanded: !post.isPoll,
-          initialVideoPosition: position,
-          heroTag: useMediaHero ? _mediaHeroTag : null,
-        ),
+    // Following the viewer can scroll this card out of the list, so the viewer
+    // may not depend on it still being there.
+    final card = widget;
+    late final FeedFollower follower;
+    final viewer = PostDetailRoute<void>(
+      transition: transition,
+      builder: (_) => PostDetailPage(
+        post: card.post,
+        siblings: card.siblings,
+        loadMoreSiblings: card.loadMoreSiblings,
+        onPostChanged: (shown) {
+          follower.follow(shown);
+          // The feed skips ahead to this post, so its card may never be on
+          // screen for long enough to notice.
+          if (card.trackSeen) unawaited(app.recordSeen(shown));
+        },
+        initiallyExpanded: initiallyExpanded,
+        initiallyComments: initiallyComments,
+        initialVideoPosition: position,
+        heroTag: heroTag,
       ),
     );
-    if (!mounted) return;
-    setState(() => _routeOpen = false);
+    follower = FeedFollower(Scrollable.maybeOf(context), viewer);
+    await Navigator.of(context).push(viewer);
+
+    if (mounted) setState(() => _routeOpen = false);
+    if (follower.hasMoved) {
+      (follower.card?.state as _PostCardState?)?._takeOverVideo();
+      return;
+    }
     // The viewer may have been left in its comments-only stage, which pauses
     // the shared video. The feed card is visible again now, so continue the
     // video that was playing when the viewer was opened.
-    if (wasPlaying && _inlineVideoVisible && post.hasVideo) {
+    if (mounted && wasPlaying && _inlineVideoVisible && post.hasVideo) {
       await _videoKey.currentState?.play();
     }
   }
 
-  Future<void> _openComments() async {
-    if (_routeOpen) return;
+  /// Plays on where the closing viewer, which was swiped to this post, leaves
+  /// off. Waiting for the usual autoplay would load the video again.
+  void _takeOverVideo() {
     final app = context.read<AppState>();
-    if (post.hasVideo && app.settings.autoplayVideos) {
-      app.unlockVideoAutoplay();
-    }
-    if (post.hasVideo) _pickedVideo = this;
-    _routeOpen = true;
-    // The viewer stays mounted on the same controller, so opening the comments
-    // stage is just a layout change: no seek or reload. The viewer pauses a
-    // playing video because the comments-only stage hides it and resumes it
-    // once the media is visible again.
-    final player = _videoKey.currentState;
-    final wasPlaying = player?.isPlaying ?? false;
-    final position = player?.position ?? Duration.zero;
-
-    // Open the full viewer at its comments stage. The media stays mounted but
-    // clipped away, so the usual swipes (down to split, up to media, left for
-    // the next post) reveal and control it exactly like the post viewer.
-    await Navigator.of(context).push(
-      PostDetailRoute<void>(
-        transition: PostDetailTransition.comments,
-        builder: (_) => PostDetailPage(
-          post: post,
-          siblings: widget.siblings,
-          loadMoreSiblings: widget.loadMoreSiblings,
-          initiallyComments: true,
-          initialVideoPosition: position,
-        ),
-      ),
-    );
-    if (!mounted) return;
-    setState(() => _routeOpen = false);
-    // Popping the viewer while it is still comments-only makes the feed card
-    // visible again; continue the video that was playing before it was hidden.
-    if (wasPlaying && _inlineVideoVisible && post.hasVideo) {
-      await _videoKey.currentState?.play();
-    }
+    if (!post.hasVideo || !app.feedCanAutoplay) return;
+    if (post.nsfw && app.settings.safeBrowsing) return;
+    _pickedVideo = this;
+    _inlineVideoVisible = true;
+    _startInlineVideo();
   }
 
   @override

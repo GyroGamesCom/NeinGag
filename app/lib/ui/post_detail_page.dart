@@ -47,6 +47,7 @@ class PostDetailPage extends StatefulWidget {
     required this.post,
     this.siblings,
     this.loadMoreSiblings,
+    this.onPostChanged,
     this.initiallyExpanded = false,
     this.initiallyComments = false,
     this.focusCommentId,
@@ -63,6 +64,10 @@ class PostDetailPage extends StatefulWidget {
   /// Loads the list's next page and returns the whole list, so swiping through
   /// posts does not stop at the ones that were there when the viewer opened.
   final Future<List<Post>> Function()? loadMoreSiblings;
+
+  /// Called with every post that is swiped to, so the list underneath can keep
+  /// up.
+  final ValueChanged<Post>? onPostChanged;
 
   /// Opens with the media filling the page and the comments hidden. Swiping
   /// up brings the comments in over the whole page.
@@ -498,6 +503,7 @@ class _PostDetailPageState extends State<PostDetailPage>
       // one's title yet. A video still starts without anything over it.
       _chromeShown = !post.hasVideo || _chromeShownByDefault;
     });
+    widget.onPostChanged?.call(post);
     _prepareNext();
   }
 

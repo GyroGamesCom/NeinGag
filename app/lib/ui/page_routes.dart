@@ -65,6 +65,15 @@ class PostDetailRoute<T> extends PageRoute<T> with InteractivePopRoute<T> {
   @override
   bool get opaque => true;
 
+  /// Has the page underneath laid out although this one hides it, so it can get
+  /// ready to be seen again. The navigator normally skips a hidden page, so this
+  /// is only meant for a few frames at a time.
+  void layOutBelow({required bool enabled}) {
+    // While this page is moving, the one underneath is laid out anyway.
+    if (!isActive || !animation!.isCompleted) return;
+    overlayEntries.first.opaque = !enabled;
+  }
+
   @override
   Widget buildPage(
     BuildContext context,

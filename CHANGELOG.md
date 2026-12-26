@@ -4,6 +4,15 @@ All notable changes to NeinGag are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- **Swipe for next post** takes the feed along: going back from a post you
+  swiped to lands on that post in the feed instead of the one you opened first,
+  and a video you swiped to plays on there. Posts you swiped through count as
+  seen, just like posts you scrolled past.
+
 ## [1.5.0] - 2026-12-25
 
 ### Added
